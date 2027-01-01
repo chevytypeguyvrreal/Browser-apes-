@@ -1,0 +1,481 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+  <foreignObject width="100%" height="100%">
+    <iframe xmlns="http://www.w3.org/1999/xhtml" id="frame" style="width:100%;height:100%;border:0"></iframe>
+  </foreignObject>
+
+  <script xmlns="http://www.w3.org/1999/xhtml" type="text/plain" id="page"><![CDATA[
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>Web Apes</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#87b5e8;font:15px system-ui;touch-action:none;user-select:none}canvas{display:block}
+.pad{bottom:18px;display:block}#tl{left:12px}#tr{left:84px}#view{right:12px;top:10px;padding:9px 14px}#jump{right:12px}button{position:fixed;font:700 16px system-ui;border:0;border-radius:12px;padding:14px 20px;background:#111827;color:#fff}#vr{left:50%;bottom:72px;transform:translateX(-50%)}
+#speed{position:fixed;left:10px;top:66px;color:#fff;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none}#name{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);color:#fff;font:900 22px system-ui;text-shadow:0 2px 4px #000;pointer-events:none;white-space:nowrap}#info{max-width:62%;pointer-events:none;position:fixed;left:10px;top:10px;background:#0009;color:#fff;padding:8px 12px;border-radius:10px}</style></head><body>
+<div id="diag" hidden style="position:fixed;left:10px;right:10px;top:110px;max-height:35%;overflow:auto;z-index:50;background:#3b0a0aee;color:#fff;padding:8px 12px;border-radius:10px;font:12px monospace;user-select:text;touch-action:auto"><b>Diagnostics</b> <button id="diagx" style="position:static;padding:2px 10px;font-size:12px">Close</button><div id="diaglog"></div></div>
+<script>
+const seenErrors=new Set();
+function report(m){if(seenErrors.has(m)||seenErrors.size>=20)return;seenErrors.add(m);const d=document.createElement("div");d.textContent=m;document.getElementById("diaglog").appendChild(d);document.getElementById("diag").hidden=false}
+addEventListener("error",e=>{const t=e.target;if(t&&t!==window&&(t.src||t.href))report("Failed to load: "+(t.src||t.href));else report("Error: "+e.message+(e.lineno?" (line "+e.lineno+":"+e.colno+")":""))},true);
+addEventListener("unhandledrejection",e=>report("Promise error: "+((e.reason&&e.reason.message)||e.reason)));
+addEventListener("webglcontextlost",()=>report("Graphics context lost. Reload the page."),true);
+document.getElementById("diagx").onclick=()=>document.getElementById("diag").hidden=true;
+</script>
+<div id="name">WEB APES</div><div id="info">Loading...</div><div id="speed"></div><button id="vr" hidden>Enter VR</button><button id="tl" class="pad">&#8634;</button><button id="tr" class="pad">&#8635;</button><button id="view">View</button><button id="jump" class="pad">Jump</button>
+<script crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+/* gorilla movement. p = where your body is, hands = where your real hands are, relative to your head */
+const R=.08,ARM=1.4,GRAV=7,HEADMIN=.35;
+const gripBoxes=[];
+/* what physics collides with, and the floor area [minX,maxX,minZ,maxZ], for the loaded room */
+let activeGripBoxes=gripBoxes,activeBounds=[-20,20,-20,20];
+const onFloor=(x,z)=>x>activeBounds[0]&&x<activeBounds[1]&&z>activeBounds[2]&&z<activeBounds[3];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function newBody(){return{p:[0,0,0],v:[0,0,0],latch:false,standing:false,hist:[],hands:[{a:null,at:[0,0,0]},{a:null,at:[0,0,0]}]}}
+/* head = head position measured from p. rel = [hand or null, hand or null] measured from the head */
+/* VR hands: follow the whole path of the hand, so it can never skip into or through anything.
+   The floor is just another solid. */
+function sweep(s,e){
+  const floor={min:[activeBounds[0],-3,activeBounds[2]],max:[activeBounds[1],0,activeBounds[3]]};
+  let hit=null;
+  for(const box of [floor,...activeGripBoxes]){
+    const lo=box.min.map(v=>v-R),hi=box.max.map(v=>v+R);
+    let enter=0,exit=1,axis=-1,side=0;
+    if(s.every((v,i)=>v>lo[i]&&v<hi[i])){
+      let near=Infinity;
+      for(let i=0;i<3;i++)for(const [d,k] of [[s[i]-lo[i],-1],[hi[i]-s[i],1]])if(d<near&&!(box===floor&&(i!==1||k<0))){near=d;axis=i;side=k}
+    }else{
+      for(let i=0;i<3;i++){
+        const d=e[i]-s[i];
+        if(Math.abs(d)<1e-9){if(s[i]<=lo[i]||s[i]>=hi[i]){exit=-1;break}continue}
+        const a=((d>0?lo[i]:hi[i])-s[i])/d,z=((d>0?hi[i]:lo[i])-s[i])/d;
+        if(a>=enter){enter=a;axis=i;side=d>0?-1:1}
+        exit=Math.min(exit,z);
+      }
+      if(axis<0||enter>=exit||enter>1)continue;
+    }
+    if(!hit||enter<hit.t)hit={t:enter,axis,side,lo,hi};
+  }
+  if(!hit)return null;
+  hit.at=s.map((v,i)=>v+(e[i]-v)*hit.t);
+  hit.at[hit.axis]=hit.side<0?hit.lo[hit.axis]-.001:hit.hi[hit.axis]+.001;
+  return hit;
+}
+function vrHand(h,w,head){
+  const far=p=>Math.hypot(p[0]-w[0],p[1]-w[1],p[2]-w[2])>.8;
+  /* a hand left far behind starts again from your head, which cannot be inside anything */
+  if(h.last&&far(h.last)){h.last=null;h.a=null}
+  const from=h.last||head;
+  let hit=sweep(from,w);
+  /* a little forgiveness so that dragging down a wall keeps its grip */
+  if(!hit&&h.a&&h.face&&h.face.axis!==1){
+    const f=h.face,gap=(w[f.axis]-from[f.axis])*f.side;
+    if(gap<.04&&w.every((v,i)=>i===f.axis||(v>f.lo[i]&&v<f.hi[i])))hit={...f,at:from.slice()};
+  }
+  const at=hit?hit.at:w.slice();
+  h.face=hit;h.a=hit?at:null;h.last=at;h.at=at;
+  if(!hit)return null;
+  const c=[0,1,2].map(i=>at[i]-w[i]);
+  /* surfaces push you and can be dragged along, but never pull you back to them */
+  if(c[hit.axis]*hit.side<0)c[hit.axis]=0;
+  return c;
+}
+function step(b,head,rel,dt){
+  const p=b.p,v=b.v,was=b.hands.some(h=>h.a);
+  dt=clamp(dt,.001,.033);
+
+  if(!was){
+    v[1]=Math.max(-12,v[1]-(b.latch?GRAV:4.5)*dt);
+    for(let i=0;i<3;i++)p[i]+=v[i]*dt;
+  }else{
+    /* A planted hand supports the body without injecting a large upward impulse. */
+    p[1]-=.12*dt;
+  }
+
+  let correction=[0,0,0],count=0;
+  b.hands.forEach((h,k)=>{
+    if(!rel[k]){h.a=null;h.last=null;return}
+    const w=[0,1,2].map(i=>p[i]+head[i]+rel[k][i]*ARM);
+    if(!b.latch){
+      const c=vrHand(h,w,[p[0]+head[0],p[1]+head[1],p[2]+head[2]]);
+      if(c){for(let j=0;j<3;j++)correction[j]+=c[j];count++}
+      return;
+    }
+    /* Once a held hand has gripped, it stays gripped until the key is released. */
+    if(b.latch&&h.a&&Math.hypot(h.a[0]-w[0],h.a[1]-w[1],h.a[2]-w[2])<1.4){
+      for(let i=0;i<3;i++)correction[i]+=h.a[i]-w[i];
+      count++;h.at=h.see.slice();return;
+    }
+    h.a=null;
+    let anchor=null,best=Infinity,floorHit=false,clampToBox=null;
+
+    /* Ground contact: the default hand pose is deliberately low enough to reach the floor. */
+    if(onFloor(w[0],w[2])&&p[1]+head[1]>0&&w[1]<R+(b.latch?.1:.015)){
+      floorHit=true;
+      anchor=[w[0],R,w[2]];
+      best=Math.abs(w[1]-R);
+    }
+
+    /* Solid object contact. */
+    for(const box of activeGripBoxes){
+      const q=[0,1,2].map(i=>clamp(w[i],box.min[i],box.max[i]));
+      let d=[0,1,2].map(i=>w[i]-q[i]),dist=Math.hypot(...d);
+      if(dist<R+(b.latch?.22:.025)&&dist<best){
+        floorHit=false;
+        if(dist<1e-5){
+          const faces=[
+            [w[0]-box.min[0],[-1,0,0]],[box.max[0]-w[0],[1,0,0]],
+            [w[1]-box.min[1],[0,-1,0]],[box.max[1]-w[1],[0,1,0]],
+            [w[2]-box.min[2],[0,0,-1]],[box.max[2]-w[2],[0,0,1]]
+          ].sort((x,y)=>x[0]-y[0]);
+          d=faces[0][1];dist=0;
+        }else d=d.map(x=>x/dist);
+        anchor=[q[0]+d[0]*R,q[1]+d[1]*R,q[2]+d[2]*R];
+        clampToBox=q;
+        best=dist;
+      }
+    }
+
+    if(!anchor){h.a=null;h.at=w;return}
+    /* n points straight out of the surface being touched */
+    const n=floorHit?[0,1,0]:[0,1,2].map(i=>(anchor[i]-clampToBox[i])/R);
+    if(!h.a){
+      h.see=anchor.slice();
+      /* Grip from where the hand already is, so grabbing never yanks the body. */
+      h.a=!b.latch?anchor.slice():floorHit?[w[0],Math.max(w[1],R),w[2]]:best>R?w.slice():anchor.slice();
+    }
+    const c=[0,1,2].map(i=>h.a[i]-w[i]);
+    if(!b.latch){const out=c[0]*n[0]+c[1]*n[1]+c[2]*n[2];if(out<0)for(let i=0;i<3;i++)c[i]-=out*n[i]}
+    for(let i=0;i<3;i++)correction[i]+=c[i];
+    count++;
+    h.at=b.latch?h.see.slice():h.a.slice();
+  });
+
+  if(count){
+    for(let i=0;i<3;i++)correction[i]/=count;
+    /* Cap each frame's correction to prevent collision jitter and launch-like flinging. */
+    const mag=Math.hypot(...correction),maxStep=(b.latch?5:12)*dt;
+    if(mag>maxStep)correction=correction.map(x=>x*maxStep/mag);
+    for(let i=0;i<3;i++)p[i]+=correction[i];
+
+    const moved=correction.map(x=>x/dt);
+    if(!was)b.hist=[];
+    b.hist.push(moved);
+    if(b.hist.length>(b.latch?5:8))b.hist.shift();
+    v[0]=v[1]=v[2]=0;
+  }else if(was&&b.hist.length){
+    /* Release impulse is based on recent, bounded movement only. */
+    const sp=x=>Math.hypot(...x),use=b.latch?b.hist:[...b.hist].sort((x,y)=>sp(y)-sp(x)).slice(0,3);
+    for(let i=0;i<3;i++)v[i]=use.reduce((sum,x)=>sum+x[i],0)/use.length*(b.latch?.8:1.25);
+    const speed=Math.hypot(...v),maxSpeed=b.latch?4.5:7.5;
+    if(speed>maxSpeed)for(let i=0;i<3;i++)v[i]*=maxSpeed/speed;
+    v[1]=clamp(v[1],-2.5,b.latch?4.2:6);
+    b.hist=[];
+  }
+
+  /* Keep the player's center outside solid objects with a small, bounded correction. */
+  const center=[p[0]+head[0],p[1]+head[1],p[2]+head[2]],radius=.22;
+  for(const drop of b.latch?[0]:[0,.45])for(const box of activeGripBoxes){
+    center[1]=p[1]+head[1]-drop;
+    const q=[0,1,2].map(i=>clamp(center[i],box.min[i],box.max[i]));
+    let d=center.map((x,i)=>x-q[i]),dist=Math.hypot(...d);
+    if(dist<radius){
+      let depth=radius-dist;
+      if(dist<1e-5){
+        const faces=[
+          [center[0]-box.min[0],[-1,0,0]],[box.max[0]-center[0],[1,0,0]],
+          [center[1]-box.min[1],[0,-1,0]],[box.max[1]-center[1],[0,1,0]],
+          [center[2]-box.min[2],[0,0,-1]],[box.max[2]-center[2],[0,0,1]]
+        ].sort((x,y)=>x[0]-y[0]);
+        const face=drop?faces.find(f=>!f[1][1]):faces[0];
+        d=face[1];depth=radius+face[0];
+      }else d=d.map(x=>x/dist);
+      if(drop){const flat=Math.hypot(d[0],d[2]);if(flat<.3)continue;d=[d[0]/flat,0,d[2]/flat]}
+      const push=depth;
+      for(let i=0;i<3;i++){
+        p[i]+=d[i]*push;
+        center[i]+=d[i]*push;
+      }
+      const vn=v[0]*d[0]+v[1]*d[1]+v[2]*d[2];
+      if(vn<0)for(let i=0;i<3;i++)v[i]-=vn*d[i];
+    }
+  }
+
+  const over=onFloor(p[0]+head[0],p[2]+head[2]);
+  const low=Math.max(-p[1],HEADMIN-(p[1]+head[1]));
+  if(over&&low>0&&low<1){
+    p[1]+=low;
+    if(v[1]<0)v[1]=0;
+    const f=Math.max(0,1-6*dt);
+    v[0]*=f;v[2]*=f;
+  }
+  /* Feet can rest on top of ledges and platforms. */
+  b.standing=false;
+  if(!count&&v[1]<=0)for(const box of activeGripBoxes){
+    const x=p[0]+head[0],z=p[2]+head[2];
+    if(x>=box.min[0]&&x<=box.max[0]&&z>=box.min[2]&&z<=box.max[2]&&p[1]<=box.max[1]&&p[1]>=box.max[1]-.3){p[1]=box.max[1];v[1]=0;b.standing=true}
+  }
+  return p[1]+head[1]<-15;
+}
+
+const $=i=>document.getElementById(i);
+if(!window.THREE)$("info").textContent="Couldn't load the 3D engine. Check your internet.";
+else{
+const T=THREE,R3=new T.WebGLRenderer({antialias:true});R3.setSize(innerWidth,innerHeight);R3.setPixelRatio(Math.min(1.5,devicePixelRatio));R3.xr.enabled=true;document.body.appendChild(R3.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x87b5e8);
+const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.05,200),rig=new T.Group();rig.add(cam);scene.add(rig);
+scene.add(new T.HemisphereLight(0xffffff,0x556644,1)); const mapAGroup=new T.Group();scene.add(mapAGroup);
+/* baseplate with squares so you can see yourself moving */
+const c=document.createElement("canvas");c.width=c.height=128;const g=c.getContext("2d");g.fillStyle="#5b8f4e";g.fillRect(0,0,128,128);g.fillStyle="#4f7f44";g.fillRect(0,0,64,64);g.fillRect(64,64,64,64);
+const tex=new T.CanvasTexture(c);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(20,20);
+const plate=new T.Mesh(new T.BoxGeometry(40,1,40),new T.MeshLambertMaterial({map:tex}));plate.position.y=-.5;mapAGroup.add(plate);
+
+/* LOCOMOTION TEST COURSE: walls, bars, ledges and obstacles. */
+function gripBox(name,x,y,z,w,h,d,color){
+  const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color}));
+  mesh.position.set(x,y,z);mapAGroup.add(mesh);
+  gripBoxes.push({name,min:[x-w/2,y-h/2,z-d/2],max:[x+w/2,y+h/2,z+d/2]});
+  return mesh;
+}
+function beam(a,b,r=.09,color=0xffcc55){
+  const A=new T.Vector3(...a),B=new T.Vector3(...b),delta=B.clone().sub(A);
+  const m=new T.Mesh(new T.CylinderGeometry(r,r,delta.length(),10),new T.MeshLambertMaterial({color}));
+  m.position.copy(A).add(B).multiplyScalar(.5);m.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.normalize());mapAGroup.add(m);
+  gripBoxes.push({name:"bar",min:[Math.min(a[0],b[0])-r,Math.min(a[1],b[1])-r,Math.min(a[2],b[2])-r],max:[Math.max(a[0],b[0])+r,Math.max(a[1],b[1])+r,Math.max(a[2],b[2])+r]});
+}
+gripBox("climbing wall",-5,2,-5,1,4,7,0x9b7653);
+gripBox("climbing wall",5,2,-5,1,4,7,0x8d9aaa);
+gripBox("platform",0,2,-9,5,.35,3,0x3d9b75);
+gripBox("step",0,.65,-3,2,.35,2,0xd5a34a);
+gripBox("overhang",0,4,-5,5,.35,2,0x7755bb);
+for(let i=0;i<5;i++)beam([-2+i,4.4,-7],[-1.25+i,4.4,-7],.09,0xffd34e);
+beam([-7,.25,-2],[-7,3.8,-2],.13,0x4cc9f0);
+gripBox("low tunnel",0,1,-14,4,2,3,0x687a91);
+gripBox("launch pad",8,.15,-2,3,.3,3,0x35b6a1);
+gripBox("balance beam",8,1,-8,1,.3,7,0xe5b84b);
+gripBox("climb tower",11,2,-5,1.4,4,1.4,0xd46b58);
+
+/* SECOND TEST ROOM: deliberately plain and temporary. */
+const mapBGroup=new T.Group();scene.add(mapBGroup);mapBGroup.visible=false;
+const roomBBoxes=[];
+function roomBBox(name,x,y,z,w,h,d,color){
+  const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color}));mesh.position.set(x,y,z);mapBGroup.add(mesh);
+  roomBBoxes.push({name,min:[x-w/2,y-h/2,z-d/2],max:[x+w/2,y+h/2,z+d/2]});return mesh;
+}
+function roomLabel(text,x,y,z,rot=0){
+  const c=document.createElement('canvas');c.width=512;c.height=128;const g=c.getContext('2d');g.fillStyle='#111827';g.fillRect(0,0,512,128);g.fillStyle='#ffffff';g.font='bold 42px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(text,256,64);
+  const tex=new T.CanvasTexture(c),mat=new T.MeshBasicMaterial({map:tex,side:T.DoubleSide});const mesh=new T.Mesh(new T.PlaneGeometry(4,1),mat);mesh.position.set(x,y,z);mesh.rotation.y=rot;mapBGroup.add(mesh);
+}
+roomBGroupSetup();
+function roomBGroupSetup(){
+  roomBGroupSetup.done=true;
+  const floor=new T.Mesh(new T.BoxGeometry(16,.35,18),new T.MeshLambertMaterial({color:0x687b8b}));floor.position.set(30,-.18,0);mapBGroup.add(floor);
+  roomBGroupSetup.floor=floor;
+  roomBBox('room B north wall',30,2,-9,16,4,.5,0x52616e);
+  roomBBox('room B south wall',30,2,9,16,4,.5,0x52616e);
+  roomBBox('room B west wall',22,2,0,.5,4,18,0x52616e);
+  roomBBox('room B east wall',38,2,0,.5,4,18,0x52616e);
+  roomBBox('walk step',26,.45,-1,2,.9,2,0x36a7a0);
+  roomBBox('climb wall',30,2,-5,4,4,.45,0x9a6545);
+  roomBBox('jump platform',34,1.2,2,3,.35,3,0xd6a343);
+  roomBBox('low tunnel',26,1.15,5,3,2.3,3,0x687a91);
+  roomLabel('ROOM B - LOAD TEST',30,3.35,-8.68,0);
+  roomLabel('WALK / JUMP',26,2.5,-2.05,0);
+  roomLabel('CLIMB TEST',30,4.25,-4.7,0);
+  roomLabel('RETURN TO ROOM A',30,3.1,8.68,Math.PI);
+}
+/* Load the user's brick wall mesh (material is embedded in the GLTF; no texture files needed). */
+const brickData='eyJhc3NldCI6eyJnZW5lcmF0b3IiOiJLaHJvbm9zIGdsVEYgQmxlbmRlciBJL08gdjEuNy4zMyIsInZlcnNpb24iOiIyLjAifSwic2NlbmUiOjAsInNjZW5lcyI6W3sibmFtZSI6IlNjZW5lIiwibm9kZXMiOlswXX1dLCJub2RlcyI6W3sibWVzaCI6MCwibmFtZSI6IkJyaWNrV2FsbF8xIiwic2NhbGUiOlswLjIxNjA1ODIwOTUzODQ1OTc4LDAuMDgyMTAxMDY5MzkwNzczNzcsMC4yMTYwNTgyMDk1Mzg0NTk3OF19XSwibWF0ZXJpYWxzIjpbeyJkb3VibGVTaWRlZCI6dHJ1ZSwibmFtZSI6IkJyaWNrIiwicGJyTWV0YWxsaWNSb3VnaG5lc3MiOnsiYmFzZUNvbG9yRmFjdG9yIjpbMC4yNTk3OTUxMjkyOTkxNjM4LDAuMDY5MzM1MzkzNjA3NjE2NDIsMC4wMjEyMDIzNDA3MjIwODQwNDUsMV0sIm1ldGFsbGljRmFjdG9yIjowLCJyb3VnaG5lc3NGYWN0b3IiOjAuNX19XSwibWVzaGVzIjpbeyJuYW1lIjoiQ3ViZS4wNDUiLCJwcmltaXRpdmVzIjpbeyJhdHRyaWJ1dGVzIjp7IlBPU0lUSU9OIjowLCJOT1JNQUwiOjF9LCJpbmRpY2VzIjoyLCJtYXRlcmlhbCI6MH1dfV0sImFjY2Vzc29ycyI6W3siYnVmZmVyVmlldyI6MCwiY29tcG9uZW50VHlwZSI6NTEyNiwiY291bnQiOjIxNiwibWF4IjpbNS4yMzE2MzQ2MTY4NTE4MDcsNC4wNDkxMTI3OTY3ODM0NDcsMC40NzY4MDk5MTg4ODA0NjI2NV0sIm1pbiI6Wy01LjEyNDEzMTY3OTUzNDkxMiwtMC4wODIzMDYyMDYyMjYzNDg4OCwtMC40NzY4MDk4NTkyNzU4MTc4N10sInR5cGUiOiJWRUMzIn0seyJidWZmZXJWaWV3IjoxLCJjb21wb25lbnRUeXBlIjo1MTI2LCJjb3VudCI6MjE2LCJ0eXBlIjoiVkVDMyJ9LHsiYnVmZmVyVmlldyI6MiwiY29tcG9uZW50VHlwZSI6NTEyMywiY291bnQiOjMyNCwidHlwZSI6IlNDQUxBUiJ9XSwiYnVmZmVyVmlld3MiOlt7ImJ1ZmZlciI6MCwiYnl0ZUxlbmd0aCI6MjU5MiwiYnl0ZU9mZnNldCI6MH0seyJidWZmZXIiOjAsImJ5dGVMZW5ndGgiOjI1OTIsImJ5dGVPZmZzZXQiOjI1OTJ9LHsiYnVmZmVyIjowLCJieXRlTGVuZ3RoIjo2NDgsImJ5dGVPZmZzZXQiOjUxODR9XSwiYnVmZmVycyI6W3siYnl0ZUxlbmd0aCI6NTgzMiwidXJpIjoiZGF0YTphcHBsaWNhdGlvbi9vY3RldC1zdHJlYW07YmFzZTY0LE5kZUF3Q2lRcUwxallQRStOZGVBd0NpUXFMMWpZUEUrTmRlQXdDaVFxTDFqWVBFK05kZUF3UDUyOVQ5allQRStOZGVBd1A1MjlUOWpZUEUrTmRlQXdQNTI5VDlqWVBFKytLK0N3Q2lRcUwxOWxhZSsrSytDd0NpUXFMMTlsYWUrK0srQ3dDaVFxTDE5bGFlKytLK0N3UDUyOVQ5OWxhZSsrSytDd1A1MjlUOTlsYWUrK0srQ3dQNTI5VDk5bGFlK213TUN3Q2lRcUwxOWxhYyttd01Dd0NpUXFMMTlsYWMrbXdNQ3dDaVFxTDE5bGFjK213TUN3UDUyOVQ5OWxhYyttd01Dd1A1MjlUOTlsYWMrbXdNQ3dQNTI5VDk5bGFjK0lyVUZ3Q2lRcUwxallQRytJclVGd0NpUXFMMWpZUEcrSXJVRndDaVFxTDFqWVBHK0lyVUZ3UDUyOVQ5allQRytJclVGd1A1MjlUOWpZUEcrSXJVRndQNTI5VDlqWVBHK3dKYjZ2eUNRcUwxa0E4MCt3SmI2dnlDUXFMMWtBODArd0piNnZ5Q1FxTDFrQTgwK3dKYjZ2LzUyOVQ5a0E4MCt3SmI2di81MjlUOWtBODArd0piNnYvNTI5VDlrQTgwK3dKYjZ2eUNRcUwxa0E4Mit3SmI2dnlDUXFMMWtBODIrd0piNnZ5Q1FxTDFrQTgyK3dKYjZ2LzUyOVQ5a0E4Mit3SmI2di81MjlUOWtBODIrd0piNnYvNTI5VDlrQTgyK0FDZ3RQU0NRcUwxa0E4MCtBQ2d0UFNDUXFMMWtBODArQUNndFBTQ1FxTDFrQTgwK0FDZ3RQZjUyOVQ5a0E4MCtBQ2d0UGY1MjlUOWtBODArQUNndFBmNTI5VDlrQTgwK0FDZ3RQU0NRcUwxa0E4MitBQ2d0UFNDUXFMMWtBODIrQUNndFBTQ1FxTDFrQTgyK0FDZ3RQZjUyOVQ5a0E4MitBQ2d0UGY1MjlUOWtBODIrQUNndFBmNTI5VDlrQTgyK3dPcnBQU2lRcUwzV3FhUSt3T3JwUFNpUXFMM1dxYVErd09ycFBTaVFxTDNXcWFRK3dPcnBQZjUyOVQvV3FhUSt3T3JwUGY1MjlUL1dxYVErd09ycFBmNTI5VC9XcWFRK1lKZzBQaWlRcUwxc0lQUytZSmcwUGlpUXFMMXNJUFMrWUpnMFBpaVFxTDFzSVBTK1lKZzBQdjUyOVQ5c0lQUytZSmcwUHY1MjlUOXNJUFMrWUpnMFB2NTI5VDlzSVBTK2h1d0dRQ2lRcUwxb0lQUStodXdHUUNpUXFMMW9JUFEraHV3R1FDaVFxTDFvSVBRK2h1d0dRUDUyOVQ5b0lQUStodXdHUVA1MjlUOW9JUFEraHV3R1FQNTI5VDlvSVBRK3R1WUtRQ2lRcUwzYXFhUyt0dVlLUUNpUXFMM2FxYVMrdHVZS1FDaVFxTDNhcWFTK3R1WUtRUDUyOVQvYXFhUyt0dVlLUVA1MjlUL2FxYVMrdHVZS1FQNTI5VC9hcWFTK3lJUVJRQ2lRcUwxa1lQRSt5SVFSUUNpUXFMMWtZUEUreUlRUlFDaVFxTDFrWVBFK3lJUVJRUDUyOVQ5a1lQRSt5SVFSUVA1MjlUOWtZUEUreUlRUlFQNTI5VDlrWVBFK1F0TU5RQ2lRcUwxOGxhZStRdE1OUUNpUXFMMThsYWUrUXRNTlFDaVFxTDE4bGFlK1F0TU5RUDUyOVQ5OGxhZStRdE1OUVA1MjlUOThsYWUrUXRNTlFQNTI5VDk4bGFlK3k1ZUlRQ2lRcUwxK2xhYyt5NWVJUUNpUXFMMStsYWMreTVlSVFDaVFxTDErbGFjK3k1ZUlRUDUyOVQ5K2xhYyt5NWVJUVA1MjlUOStsYWMreTVlSVFQNTI5VDkrbGFjK0NMK0dRQ2lRcUwxaVlQRytDTCtHUUNpUXFMMWlZUEcrQ0wrR1FDaVFxTDFpWVBHK0NMK0dRUDUyOVQ5aVlQRytDTCtHUVA1MjlUOWlZUEcrQ0wrR1FQNTI5VDlpWVBHKzQvaWp3S29rQTBCb0E4MCs0L2lqd0tva0EwQm9BODArNC9pandLb2tBMEJvQTgwKzQvaWp3RldTZ1VCb0E4MCs0L2lqd0ZXU2dVQm9BODArNC9pandGV1NnVUJvQTgwKzQvaWp3S29rQTBCZ0E4Mis0L2lqd0tva0EwQmdBODIrNC9pandLb2tBMEJnQTgyKzQvaWp3RldTZ1VCZ0E4Mis0L2lqd0ZXU2dVQmdBODIrNC9pandGV1NnVUJnQTgyK3h2Rkh3S29rQTBCb0E4MCt4dkZId0tva0EwQm9BODAreHZGSHdLb2tBMEJvQTgwK3h2Rkh3RldTZ1VCb0E4MCt4dkZId0ZXU2dVQm9BODAreHZGSHdGV1NnVUJvQTgwK3h2Rkh3S29rQTBCZ0E4Mit4dkZId0tva0EwQmdBODIreHZGSHdLb2tBMEJnQTgyK3h2Rkh3RldTZ1VCZ0E4Mit4dkZId0ZXU2dVQmdBODIreHZGSHdGV1NnVUJnQTgyK0VGZER3S29rQTBEY3FhUStFRmREd0tva0EwRGNxYVErRUZkRHdLb2tBMERjcWFRK0VGZER3RldTZ1VEY3FhUStFRmREd0ZXU2dVRGNxYVErRUZkRHdGV1NnVURjcWFRKzRGdy93S29rQTBCbUlQUys0Rncvd0tva0EwQm1JUFMrNEZ3L3dLb2tBMEJtSVBTKzRGdy93RldTZ1VCbUlQUys0Rncvd0ZXU2dVQm1JUFMrNEZ3L3dGV1NnVUJtSVBTK3dIT0h2Nm9rQTBCdUlQUSt3SE9IdjZva0EwQnVJUFErd0hPSHY2b2tBMEJ1SVBRK3dIT0h2MVdTZ1VCdUlQUSt3SE9IdjFXU2dVQnVJUFErd0hPSHYxV1NnVUJ1SVBRK3dQNSt2Nm9rQTBEVXFhUyt3UDUrdjZva0EwRFVxYVMrd1A1K3Y2b2tBMERVcWFTK3dQNSt2MVdTZ1VEVXFhUyt3UDUrdjFXU2dVRFVxYVMrd1A1K3YxV1NnVURVcWFTKzZKTnN2Nm9rQTBCb0E4MCs2Sk5zdjZva0EwQm9BODArNkpOc3Y2b2tBMEJvQTgwKzZKTnN2MVdTZ1VCb0E4MCs2Sk5zdjFXU2dVQm9BODArNkpOc3YxV1NnVUJvQTgwKzZKTnN2Nm9rQTBCZ0E4Mis2Sk5zdjZva0EwQmdBODIrNkpOc3Y2b2tBMEJnQTgyKzZKTnN2MVdTZ1VCZ0E4Mis2Sk5zdjFXU2dVQmdBODIrNkpOc3YxV1NnVUJnQTgyK0RMYUpQNm9rQTBCb0E4MCtETGFKUDZva0EwQm9BODArRExhSlA2b2tBMEJvQTgwK0RMYUpQMVdTZ1VCb0E4MCtETGFKUDFXU2dVQm9BODArRExhSlAxV1NnVUJvQTgwK0RMYUpQNm9rQTBCZ0E4MitETGFKUDZva0EwQmdBODIrRExhSlA2b2tBMEJnQTgyK0RMYUpQMVdTZ1VCZ0E4MitETGFKUDFXU2dVQmdBODIrRExhSlAxV1NnVUJnQTgyK1RKeVVQNm9rQTBCSjVyZytUSnlVUDZva0EwQko1cmcrVEp5VVA2b2tBMEJKNXJnK1RKeVVQMVdTZ1VCSjVyZytUSnlVUDFXU2dVQko1cmcrVEp5VVAxV1NnVUJKNXJnK05KdVlQNm9rQTBDNTBPQytOSnVZUDZva0EwQzUwT0MrTkp1WVA2b2tBMEM1ME9DK05KdVlQMVdTZ1VDNTBPQytOSnVZUDFXU2dVQzUwT0MrTkp1WVAxV1NnVUM1ME9DK1BqVktRS29rQTBEQjBPQStQalZLUUtva0EwREIwT0ErUGpWS1FLb2tBMERCME9BK1BqVktRRldTZ1VEQjBPQStQalZLUUZXU2dVREIwT0ErUGpWS1FGV1NnVURCME9BK3NqUk1RS29rQTBCQjVyaStzalJNUUtva0EwQkI1cmkrc2pSTVFLb2tBMEJCNXJpK3NqUk1RRldTZ1VCQjVyaStzalJNUUZXU2dVQkI1cmkrc2pSTVFGV1NnVUJCNXJpK0d0Tk9RS29rQTBCb0E4MCtHdE5PUUtva0EwQm9BODArR3ROT1FLb2tBMEJvQTgwK0d0Tk9RRldTZ1VCb0E4MCtHdE5PUUZXU2dVQm9BODArR3ROT1FGV1NnVUJvQTgwK0d0Tk9RS29rQTBCZ0E4MitHdE5PUUtva0EwQmdBODIrR3ROT1FLb2tBMEJnQTgyK0d0Tk9RRldTZ1VCZ0E4MitHdE5PUUZXU2dVQmdBODIrR3ROT1FGV1NnVUJnQTgyK2pXbW5RS29rQTBCb0E4MCtqV21uUUtva0EwQm9BODAraldtblFLb2tBMEJvQTgwK2pXbW5RRldTZ1VCb0E4MCtqV21uUUZXU2dVQm9BODAraldtblFGV1NnVUJvQTgwK2pXbW5RS29rQTBCZ0E4MitqV21uUUtva0EwQmdBODIraldtblFLb2tBMEJnQTgyK2pXbW5RRldTZ1VCZ0E4MitqV21uUUZXU2dVQmdBODIraldtblFGV1NnVUJnQTgyK25GVi92d0FBQUFDWmxaTTlaZFdmc0FBQWdMOEFBQUNBelpXVFBRQUFBQUNlVlg4L25GVi92d0FBQUFDWmxaTTlaZFVmc3dBQWdEOEFBQUNBelpXVFBRQUFBQUNlVlg4L25GVi92d0FBQUFDWmxaTTl6cFdUdlFBQUFBQ2VWWCsvWmRXZnNBQUFnTDhBQUFDQW5GVi92d0FBQUFDWmxaTTl6cFdUdlFBQUFBQ2VWWCsvWmRVZnN3QUFnRDhBQUFDQVpkV2ZzQUFBZ0w4QUFBQ0F6WldUUFFBQUFBQ2VWWDgvbkZWL1B3QUFBQURCbFpPOVpkVWZzd0FBZ0Q4QUFBQ0F6WldUUFFBQUFBQ2VWWDgvbkZWL1B3QUFBQURCbFpPOXpwV1R2UUFBQUFDZVZYKy9aZFdmc0FBQWdMOEFBQUNBbkZWL1B3QUFBQURCbFpPOXpwV1R2UUFBQUFDZVZYKy9aZFVmc3dBQWdEOEFBQUNBbkZWL1B3QUFBQURCbFpPOUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlBL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFBQUFBQUFnRDhBQUFDQUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlDL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFBQUFBQUFnRDhBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQS9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQy9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQVlUcC92d0FBQUFBajdaNjlKZTJldlFBQUFBQmlPbjgvQUFBQUFBQUFnTDhBQUFDQVlUcC92d0FBQUFBajdaNjlKZTJldlFBQUFBQmlPbjgvWnRVZk13QUFnRDhBQUFDQVlUcC92d0FBQUFBajdaNjlBQUFBQUFBQWdMOEFBQUNBSmUyZVBRQUFBQUJpT24rL1lUcC92d0FBQUFBajdaNjladFVmTXdBQWdEOEFBQUNBSmUyZVBRQUFBQUJpT24rL0plMmV2UUFBQUFCaU9uOC9BQUFBQUFBQWdMOEFBQUNBWVRwL1B3QUFBQUFqN1o0OUplMmV2UUFBQUFCaU9uOC9adFVmTXdBQWdEOEFBQUNBWVRwL1B3QUFBQUFqN1o0OUFBQUFBQUFBZ0w4QUFBQ0FKZTJlUFFBQUFBQmlPbisvWVRwL1B3QUFBQUFqN1o0OVp0VWZNd0FBZ0Q4QUFBQ0FKZTJlUFFBQUFBQmlPbisvWVRwL1B3QUFBQUFqN1o0OW5GVi92d0FBQUFDWmxaTTladFdmc0FBQWdMOEFBQUNBenBXVFBRQUFBQUNlVlg4L25GVi92d0FBQUFDWmxaTTladFVmc3dBQWdEOEFBQUNBenBXVFBRQUFBQUNlVlg4L25GVi92d0FBQUFDWmxaTTl6cFdUdlFBQUFBQ2VWWCsvWnRXZnNBQUFnTDhBQUFDQW5GVi92d0FBQUFDWmxaTTl6cFdUdlFBQUFBQ2VWWCsvWnRVZnN3QUFnRDhBQUFDQVp0V2ZzQUFBZ0w4QUFBQ0F6cFdUUFFBQUFBQ2VWWDgvbkZWL1B3QUFBQUNabFpPOVp0VWZzd0FBZ0Q4QUFBQ0F6cFdUUFFBQUFBQ2VWWDgvbkZWL1B3QUFBQUNabFpPOXpwV1R2UUFBQUFDZVZYKy9adFdmc0FBQWdMOEFBQUNBbkZWL1B3QUFBQUNabFpPOXpwV1R2UUFBQUFDZVZYKy9adFVmc3dBQWdEOEFBQUNBbkZWL1B3QUFBQUNabFpPOUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlBL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFBQUFBQUFnRDhBQUFDQUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlDL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFBQUFBQUFnRDhBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQS9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQy9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQVlUcC92d0FBQUFBazdaNjlKTzJldlFBQUFBQmlPbjgvWmRXZnNnQUFnTDhBQUFDQVlUcC92d0FBQUFBazdaNjlKTzJldlFBQUFBQmlPbjgvWmRXZnN3QUFnRDhBQUFDQVlUcC92d0FBQUFBazdaNjlaZFdmc2dBQWdMOEFBQUNBSk8yZVBRQUFBQUJpT24rL1lUcC92d0FBQUFBazdaNjlaZFdmc3dBQWdEOEFBQUNBSk8yZVBRQUFBQUJpT24rL0pPMmV2UUFBQUFCaU9uOC9aZFdmc2dBQWdMOEFBQUNBWVRwL1B3QUFBQUFrN1o0OUpPMmV2UUFBQUFCaU9uOC9aZFdmc3dBQWdEOEFBQUNBWVRwL1B3QUFBQUFrN1o0OVpkV2ZzZ0FBZ0w4QUFBQ0FKTzJlUFFBQUFBQmlPbisvWVRwL1B3QUFBQUFrN1o0OVpkV2Zzd0FBZ0Q4QUFBQ0FKTzJlUFFBQUFBQmlPbisvWVRwL1B3QUFBQUFrN1o0OUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlBL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFBQUFBQUFnRDhBQUFDQUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlDL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFBQUFBQUFnRDhBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQS9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQy9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQU1zNS92d0FBQUFDeXFSKzk0cWtmdlFBQUFBQXl6bjgvWmRVZk1nQUFnTDhBQUFDQU1zNS92d0FBQUFDeXFSKzk0cWtmdlFBQUFBQXl6bjgvWmRXZnN3QUFnRDhBQUFDQU1zNS92d0FBQUFDeXFSKzlaZFVmTWdBQWdMOEFBQUNBNHFrZlBRQUFBQUF5em4rL01zNS92d0FBQUFDeXFSKzlaZFdmc3dBQWdEOEFBQUNBNHFrZlBRQUFBQUF5em4rLzRxa2Z2UUFBQUFBeXpuOC9aZFVmTWdBQWdMOEFBQUNBTXM1L1B3QUFBQUN5cVI4OTRxa2Z2UUFBQUFBeXpuOC9aZFdmc3dBQWdEOEFBQUNBTXM1L1B3QUFBQUN5cVI4OVpkVWZNZ0FBZ0w4QUFBQ0E0cWtmUFFBQUFBQXl6bisvTXM1L1B3QUFBQUN5cVI4OVpkV2Zzd0FBZ0Q4QUFBQ0E0cWtmUFFBQUFBQXl6bisvTXM1L1B3QUFBQUN5cVI4OUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlBL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFBQUFBQUFnRDhBQUFDQUFBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQWdMOEFBQUNBQUFBQUFBQUFBQUFBQUlDL0FBQ0F2d0FBQUFBQUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFBQUFBQUFnRDhBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUEvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQS9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBZ0w4QUFBQ0FBQUFBQUFBQUFBQUFBSUMvQUFDQVB3QUFBQUFBQUFDQUFBQUFBQUFBQUFBQUFJQy9BQUFBQUFBQWdEOEFBQUNBQUFDQVB3QUFBQUFBQUFDQUFBQURBQWtBQUFBSkFBWUFCd0FLQUJVQUJ3QVZBQklBRkFBWEFCRUFGQUFSQUE0QURRQVFBQVVBRFFBRkFBSUFDQUFUQUF3QUNBQU1BQUVBRmdBTEFBUUFGZ0FFQUE4QUdBQWJBQ0VBR0FBaEFCNEFJQUFpQUMwQUlBQXRBQ3NBTEFBdkFDa0FMQUFwQUNZQUpRQW5BQndBSlFBY0FCb0FId0FxQUNRQUh3QWtBQmtBTGdBakFCMEFMZ0FkQUNnQU1BQXpBRGtBTUFBNUFEWUFPQUE3QUVZQU9BQkdBRU1BUkFCSEFFRUFSQUJCQUQ0QVBBQS9BRFFBUEFBMEFERUFOd0JDQUQwQU53QTlBRElBUlFBNkFEVUFSUUExQUVBQVNBQkxBRkVBU0FCUkFFNEFUd0JTQUYwQVR3QmRBRm9BWEFCZkFGa0FYQUJaQUZZQVZRQllBRTBBVlFCTkFFb0FVQUJiQUZRQVVBQlVBRWtBWGdCVEFFd0FYZ0JNQUZjQVlBQmpBR2tBWUFCcEFHWUFhQUJxQUhVQWFBQjFBSE1BZEFCM0FIRUFkQUJ4QUc0QWJRQnZBR1FBYlFCa0FHSUFad0J5QUd3QVp3QnNBR0VBZGdCckFHVUFkZ0JsQUhBQWVBQjdBSUVBZUFDQkFINEFnQUNEQUk0QWdBQ09BSXNBakFDUEFJa0FqQUNKQUlZQWhBQ0hBSHdBaEFCOEFIa0Fmd0NLQUlVQWZ3Q0ZBSG9BalFDQ0FIMEFqUUI5QUlnQWtBQ1RBSmtBa0FDWkFKWUFtQUNhQUtVQW1BQ2xBS01BcEFDbkFLRUFwQUNoQUo0QW5RQ2ZBSlFBblFDVUFKSUFsd0NpQUp3QWx3Q2NBSkVBcGdDYkFKVUFwZ0NWQUtBQXFBQ3JBTEVBcUFDeEFLNEFzQUN6QUw0QXNBQytBTHNBdkFDL0FMa0F2QUM1QUxZQXRBQzNBS3dBdEFDc0FLa0Fyd0M2QUxVQXJ3QzFBS29BdlFDeUFLMEF2UUN0QUxnQXdBRERBTWtBd0FESkFNWUF5QURLQU5VQXlBRFZBTk1BMUFEWEFORUExQURSQU00QXpRRFBBTVFBelFERUFNSUF4d0RTQU13QXh3RE1BTUVBMWdETEFNVUExZ0RGQU5BQSJ9XX0=';
+if(T.GLTFLoader){const loader=new T.GLTFLoader();loader.parse(atob(brickData),'',g=>{
+  const wall=g.scene;wall.scale.setScalar(.68);wall.position.set(30,.08,-8.65);mapBGroup.add(wall);
+  const side1=wall.clone();side1.position.set(22.65,.08,0);side1.rotation.y=Math.PI/2;mapBGroup.add(side1);
+  const side2=wall.clone();side2.position.set(37.35,.08,0);side2.rotation.y=-Math.PI/2;mapBGroup.add(side2);
+},e=>report('Brick wall model failed: '+((e&&e.message)||e)));}else report('GLTFLoader unavailable: brick walls skipped.');
+/* Visible load gates. Walking through the glowing ring changes the active room. */
+function makeGate(group,x,y,z,color,label,rot=0){
+  const ring=new T.Mesh(new T.TorusGeometry(1.12,.11,10,32),new T.MeshBasicMaterial({color}));ring.position.set(x,y,z);ring.rotation.y=rot;group.add(ring);
+  const mat=new T.MeshBasicMaterial({color,transparent:true,opacity:.18,side:T.DoubleSide});const glow=new T.Mesh(new T.CircleGeometry(.98,32),mat);glow.position.set(x,y,z);glow.rotation.y=rot;group.add(glow);
+  const c=document.createElement('canvas');c.width=512;c.height=96;const ctx=c.getContext('2d');ctx.fillStyle='#101827';ctx.fillRect(0,0,512,96);ctx.fillStyle='#fff';ctx.font='bold 34px system-ui';ctx.textAlign='center';ctx.fillText(label,256,62);
+  const sign=new T.Mesh(new T.PlaneGeometry(3.6,.68),new T.MeshBasicMaterial({map:new T.CanvasTexture(c),side:T.DoubleSide}));sign.position.set(x,y+1.55,z);sign.rotation.y=rot;group.add(sign);
+}
+makeGate(mapAGroup,14,1.35,-5,0x22ddff,'LOAD ROOM B');
+makeGate(mapBGroup,30,1.35,7.6,0x55ff99,'RETURN TO ROOM A',Math.PI);
+let currentMap='A';
+const ROOMS={A:{spawn:[0,0,0],bounds:[-20,20,-20,20],boxes:gripBoxes,trigger:[14,-5]},
+  B:{spawn:[30,0,0],bounds:[22,38,-9,9],boxes:roomBBoxes,trigger:[30,7.6]}};
+/* hx,hz: where your head is relative to your body (zero on desktop and phone) */
+function checkLoadTrigger(hx=0,hz=0){
+  const p=body.p,t=ROOMS[currentMap].trigger;
+  if(Math.hypot(p[0]+hx-t[0],p[2]+hz-t[1])>=1.65||p[1]>=2.2)return false;
+  currentMap=currentMap==='A'?'B':'A';
+  const room=ROOMS[currentMap];
+  mapAGroup.visible=currentMap==='A';mapBGroup.visible=currentMap==='B';
+  activeGripBoxes=room.boxes;activeBounds=room.bounds;
+  body=newBody();body.p=[room.spawn[0]-hx,room.spawn[1],room.spawn[2]-hz];
+  thumbs[0]=thumbs[1]=null;pose[0]=REST(-1);pose[1]=REST(1);jumpT=0;
+  if(!R3.xr.isPresenting){yaw=0;pitch=-.45}
+  $('info').textContent=currentMap==='A'?'ROOM A loaded - walk through the blue gate to test Room B.':'ROOM B loaded - test the steps, wall and platform; the green gate behind you returns.';
+  return true;
+}
+
+const balls=[0xff5544,0x4488ff].map(col=>{const m=new T.Mesh(new T.SphereGeometry(R,20,14),new T.MeshLambertMaterial({color:col}));scene.add(m);return m});
+const me=new T.Mesh(new T.SphereGeometry(.16,20,14),new T.MeshLambertMaterial({color:0x8a5a33}));scene.add(me);
+let body=newBody(),yaw=0,lift=null,snapped=false,pressed=false,last=0;
+const turn=(v,a)=>[v[0]*Math.cos(a)+v[2]*Math.sin(a),v[1],-v[0]*Math.sin(a)+v[2]*Math.cos(a)];
+const reset=()=>{body=newBody();body.p=ROOMS[currentMap].spawn.slice();lift=null};
+/* phone and computer: you move a hand yourself, with the same physics as the headset.
+   phone: swipe. computer: hold a mouse button (or F / J) and flick the mouse. */
+const keys={},thumbs=[null,null],head=[0,1,0],REACH=4;      /* REACH = how fast a real arm moves, metres a second */
+let behind=true,jumpT=0,spin=0,pitch=-.45;
+const can=R3.domElement,jump=()=>{if(jumpT<=0)jumpT=.22};
+const REST=s=>[s*.25,-.66,-.55];
+const grab=(k,id,x,y)=>{thumbs[k]={id,x,y,dx:0,dy:0,dir:null,pushAt:0,up:false}};
+const pose=[REST(-1),REST(1)];
+/* your hand follows your thumb. dragging past the reach just stops there, and comes back right away */
+function swipe(t,px,py){let dx=px/220,dy=py/220;dx=clamp(dx,-.45,.45);dy=clamp(dy,-.7,.7);t.x+=px-dx*220;t.y+=py-dy*220;t.dx=dx;t.dy=dy;
+  /* the way you first drag is the way you push */
+  if(!t.dir&&Math.hypot(dx,dy)>.05)t.dir=Math.abs(dy)>=Math.abs(dx)?[0,Math.sign(dy)]:[Math.sign(dx),0]}
+const letGo=id=>{for(const t of thumbs)if(t&&t.id===id)t.up=true};
+/* edge marker for a gripped hand that you have looked away from */
+const marks=['#ff5544','#4488ff'].map(c=>{const d=document.createElement('div');d.style.cssText='position:fixed;width:26px;height:26px;margin:-13px;border-radius:50%;border:3px solid #fff;pointer-events:none;display:none;background:'+c;document.body.appendChild(d);return d});
+function markHand(k,at){
+  const m=marks[k];if(!at){m.style.display='none';return}
+  const c=cam.position,d=turn([at[0]-c.x,at[1]-c.y,at[2]-c.z],-yaw),a=cam.rotation.x;
+  const y=d[1]*Math.cos(a)+d[2]*Math.sin(a),depth=d[1]*Math.sin(a)-d[2]*Math.cos(a);
+  const tan=Math.tan(37.5*Math.PI/180);let nx=d[0]/(Math.max(.05,Math.abs(depth))*tan*cam.aspect||1),ny=y/(Math.max(.05,Math.abs(depth))*tan);
+  const off=depth<=0||Math.abs(nx)>1||Math.abs(ny)>1;
+  m.style.display=off?'block':'none';
+  if(off){const n=Math.max(Math.abs(nx),Math.abs(ny))||1;if(!Number.isFinite(cam.aspect))nx=0;m.style.left=(50+46*nx/n)+'%';m.style.top=(50-46*ny/n)+'%'}
+}
+/* phone */
+can.addEventListener("pointerdown",e=>{if(e.pointerType==="mouse")return;const k=e.clientX<innerWidth/2?0:1;grab(k,e.pointerId,e.clientX,e.clientY)});
+addEventListener("pointermove",e=>{for(const t of thumbs)if(t&&t.id===e.pointerId&&!t.up)swipe(t,e.clientX-t.x,e.clientY-t.y)});
+const end=e=>{if(e.pointerType!=="mouse")letGo(e.pointerId)};addEventListener("pointerup",end);addEventListener("pointercancel",end);
+/* computer: WASD move, Q/E or arrows turn, Space jump, F/J grab */
+const HAND={0:0,2:1},KEY={KeyF:0,KeyJ:1};
+can.addEventListener("mousedown",e=>{if(matchMedia("(pointer: coarse)").matches)return;if(!document.pointerLockElement&&can.requestPointerLock){try{const q=can.requestPointerLock();if(q&&q.catch)q.catch(()=>{})}catch(x){}}
+  const k=HAND[e.button];if(k!==undefined)grab(k,"m"+k,0,0)});
+addEventListener("mouseup",e=>{const k=HAND[e.button];if(k!==undefined)letGo("m"+k)});
+addEventListener("mousemove",e=>{
+  if(!document.pointerLockElement)return;
+  /* Mouse always controls the camera, even while F/J is held. */
+  yaw-=(e.movementX||0)*.0028;
+  pitch=clamp(pitch-(e.movementY||0)*.0028,-1.4,.7);
+  /* A mouse button can still move its corresponding hand at the same time. */
+  for(const t of thumbs)if(t&&typeof t.id==="string"&&!t.up){
+    t.dx=clamp(t.dx+(e.movementX||0)/360,-.45,.45);
+    t.dy=clamp(t.dy+(e.movementY||0)/360,-.7,.7);
+  }
+});
+addEventListener("contextmenu",e=>e.preventDefault());
+/* never leave a hand stuck if the window loses focus mid-grab */
+addEventListener("blur",()=>{for(const k in keys)keys[k]=0;for(const t of thumbs)if(t)t.up=true;spin=0});
+addEventListener("keydown",e=>{keys[e.code]=1;if(e.repeat)return;if(e.code==="KeyR")reset();if(e.code==="Space")jump();const k=KEY[e.code];if(k!==undefined)grab(k,"k"+k,0,0)});
+addEventListener("keyup",e=>{keys[e.code]=0;const k=KEY[e.code];if(k!==undefined)letGo("k"+k)});
+const hold=(id,v)=>{const b=$(id);b.onpointerdown=()=>spin=v;b.onpointerup=b.onpointerleave=b.onpointercancel=()=>spin=0};
+hold("tl",1);hold("tr",-1);$("jump").onpointerdown=jump;$("view").onclick=()=>behind=!behind;
+function flat(dt){
+  const turning=spin+(keys.ArrowLeft||keys.KeyQ?1:0)-(keys.ArrowRight||keys.KeyE?1:0);
+  if(turning)yaw+=turning*2.6*dt;
+
+  /* Desktop locomotion is ordinary grounded movement, not arm-driven movement. */
+  const forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
+  const strafe=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+  const n=Math.hypot(forward,strafe)||1;
+  const wish=turn([strafe/n*6.5,0,-forward/n*6.5],yaw);
+  const grounded=body.p[1]<=.025||body.standing;
+  const accel=(grounded?27:10)*dt;
+  if(forward||strafe){
+    body.v[0]+=clamp(wish[0]-body.v[0],-accel,accel);
+    body.v[2]+=clamp(wish[2]-body.v[2],-accel,accel);
+  }else{
+    const drag=Math.max(0,1-(grounded?5.5:.8)*dt);
+    body.v[0]*=drag;body.v[2]*=drag;
+  }
+  const speed=Math.hypot(body.v[0],body.v[2]);
+  const maxSpeed=6.5;
+  if(speed>maxSpeed){body.v[0]*=maxSpeed/speed;body.v[2]*=maxSpeed/speed}
+
+  /* A normal jump impulse; walking never depends on jumping or hand pushes. */
+  if(jumpT>0){
+    if(grounded)body.v[1]=4.4;
+    jumpT=0;
+  }
+
+  /* A hand you are holding reaches where you look. Resting hands and the camera do not tilt. */
+  const ta=Math.max(0,pitch)*2,aim=q=>[q[0],q[1]*Math.cos(ta)-q[2]*Math.sin(ta),q[1]*Math.sin(ta)+q[2]*Math.cos(ta)];
+  body.latch=true;
+  /* Desktop hands only become physical/grabbing hands while F or J (or mouse
+     button) is held. Merely resting inside a wall never creates an anchor. */
+  const rel=[0,1].map(k=>{
+    const side=k?1:-1,t=thumbs[k],p=pose[k];
+    if(!t||t.up){
+      p[0]=side*.25;p[1]=-.66;p[2]=-.55;
+      return null;
+    }
+    const goal=[side*.25+t.dx*1.12,-.66-t.dy*1.15,-.7];
+    const ex=goal[0]-p[0],ey=goal[1]-p[1],ez=goal[2]-p[2];
+    const far=Math.hypot(ex,ey,ez),m=far>REACH*dt?REACH*dt/far:1;
+    p[0]+=ex*m;p[1]+=ey*m;p[2]+=ez*m;
+    return turn(aim(p),yaw);
+  });
+
+  if(step(body,head,rel,dt)){reset();return}
+  if(checkLoadTrigger())return;
+  const p=body.p,eye=turn(behind?[0,.55,1.25]:[0,0,0],yaw);
+  rig.position.set(0,0,0);rig.rotation.set(0,0,0);
+  cam.position.set(p[0]+eye[0],p[1]+head[1]+eye[1],p[2]+eye[2]);
+  cam.rotation.set(behind?pitch-.1:pitch-.25,yaw,0,"YXZ");
+  balls.forEach((b,k)=>{
+    b.visible=true;
+    if(rel[k]) b.position.set(...body.hands[k].at);
+    else {
+      const side=k?1:-1;
+      const q=REST(side);q[0]*=Math.min(1,cam.aspect*1.6||1);
+      const rest=turn(q,yaw).map(x=>x*ARM);
+      const x=p[0]+rest[0],y=p[1]+head[1]+rest[1],z=p[2]+rest[2];
+      b.position.set(x,onFloor(x,z)?Math.max(R,y):y,z);
+      /* a resting hand sits on the surface of an object instead of sinking into it */
+      const h=b.position;
+      for(const o of activeGripBoxes){
+        const v=[h.x,h.y,h.z];if(!v.every((n,i)=>n>o.min[i]-R&&n<o.max[i]+R))continue;
+        const out=[];v.forEach((n,i)=>out.push([n-o.min[i]+R,i,o.min[i]-R],[o.max[i]+R-n,i,o.max[i]+R]));
+        const [,i,at]=out.filter(f=>f[1]!==1||f[2]>0).sort((a,b)=>a[0]-b[0])[0];v[i]=at;h.set(...v);
+      }
+    }
+    markHand(k,rel[k]?body.hands[k].at:null);
+  });
+  me.visible=behind;me.position.set(p[0],p[1]+head[1],p[2]);
+  $("speed").textContent="Speed "+Math.hypot(body.v[0],body.v[2]).toFixed(1)+"  Height "+p[1].toFixed(1);
+}
+/* headset */
+function vr(frame,dt){
+  const space=R3.xr.getReferenceSpace(),pose=frame.getViewerPose(space);if(!pose)return;
+  me.visible=false;body.latch=false;marks.forEach(m=>m.style.display="none");const H=pose.transform.position,head=[H.x,H.y,H.z];lift=lift===null?1-H.y:Math.min(lift,1-H.y);      /* works sitting or standing */
+  const rel=[null,null];let stick=0,button=false;
+  for(const s of frame.session.inputSources){const q=s.gripSpace&&frame.getPose(s.gripSpace,space),k=s.handedness==="right"?1:0;
+    if(q&&!q.emulatedPosition){const o=q.transform.position;rel[k]=turn([o.x-head[0],o.y-head[1],o.z-head[2]],yaw).map(x=>x*VRARM)}
+    const gp=s.gamepad;if(gp){const a=gp.axes.length>2?gp.axes[2]:gp.axes[0]||0;if(Math.abs(a)>Math.abs(stick))stick=a;button=button||!!(gp.buttons[4]&&gp.buttons[4].pressed)}}
+  /* stick left or right: turn */
+  if(Math.abs(stick)>.7&&!snapped){const a=turn(head,yaw);yaw-=Math.sign(stick)*Math.PI/4;const n=turn(head,yaw);body.p[0]+=a[0]-n[0];body.p[2]+=a[2]-n[2];body.hands.forEach(h=>{h.a=null;h.last=null;h.face=null});body.v=turn(body.v,-Math.sign(stick)*Math.PI/4);snapped=true}
+  if(Math.abs(stick)<.3)snapped=false;
+  if(button&&!pressed)reset();pressed=button;if(lift===null)lift=1-H.y;
+  const w=turn(head,yaw),from=[w[0],head[1]+lift,w[2]];
+  if(step(body,from,rel,dt)){reset();return}
+  if(checkLoadTrigger(from[0],from[2]))return;
+  rig.position.set(body.p[0],body.p[1]+lift,body.p[2]);rig.rotation.y=yaw;
+  /* a hand with no tracked controller is hidden, and step() gives it no collision */
+  balls.forEach((b,k)=>{b.visible=!!rel[k];if(rel[k])b.position.set(...body.hands[k].at)})}
+const VRARM=1;
+R3.setAnimationLoop((t,frame)=>{const dt=Math.min(.033,(t-last)/1000||.016);last=t;try{if(frame)vr(frame,dt);else flat(dt)}catch(e){report("Game loop: "+e.message)}R3.render(scene,cam)});
+addEventListener("resize",()=>{if(R3.xr.isPresenting)return;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R3.setSize(innerWidth,innerHeight)});
+$("info").textContent=matchMedia("(pointer: coarse)").matches?"Drag either thumb to push. Test the climbing course, then walk through the blue LOAD ROOM B gate near the edge. Room B has a green return gate.":"WASD move fast; mouse looks around; Q/E turn; Space jump; hold F/J to grab, then move the mouse down to pull up. Walk through the blue LOAD ROOM B gate near the course edge. R resets.";
+function screenUI(on){for(const i of["name","tl","tr","view","jump","info","speed"])$(i).style.display=on?"":"none"}
+if(navigator.xr)navigator.xr.isSessionSupported("immersive-vr").then(ok=>{$("vr").hidden=!ok}).catch(()=>{});
+$("vr").onclick=async()=>{try{const s=await navigator.xr.requestSession("immersive-vr",{optionalFeatures:["local-floor"]});s.addEventListener("end",()=>{reset();yaw=0;$("vr").hidden=false;screenUI(true)});reset();yaw=0;await R3.xr.setSession(s);$("vr").hidden=true;screenUI(false)}catch(e){$("info").textContent="Couldn't start VR: "+e.message;report("VR: "+e.message)}};
+}
+</script></body></html>
+
+  ]]></script>
+
+  <script><![CDATA[
+    document.getElementById("frame").srcdoc = document.getElementById("page").textContent;
+  ]]></script>
+</svg>
