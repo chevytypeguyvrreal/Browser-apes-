@@ -1,0 +1,441 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+  <foreignObject width="100%" height="100%">
+    <iframe xmlns="http://www.w3.org/1999/xhtml" id="frame" style="width:100%;height:100%;border:0"></iframe>
+  </foreignObject>
+
+  <script xmlns="http://www.w3.org/1999/xhtml" type="text/plain" id="page"><![CDATA[
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Browser Apes Studio</title>
+<style>
+html,body{margin:0;height:100%;font:14px system-ui;background:#1c2128;color:#eee}
+body{display:flex;flex-direction:column}
+#bar,#props,.row{display:flex;flex-wrap:wrap;gap:6px;padding:6px 8px;align-items:center}
+.tab{display:none;background:#252c35}.tab.on{display:flex}.go{background:#2f7d4f!important}#msg{padding:4px 10px;color:#9fc}\n#runtimeNote{padding:7px 10px;margin:0 8px 6px;border-left:3px solid #4aa879;background:#17251f;color:#c8ead7;font-size:12px;line-height:1.4}
+#props{display:block;max-height:42%;overflow:auto;background:#252c35}.line{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:5px 0}.line b{width:92px}.line button{min-width:92px;padding:10px}#props textarea{display:block;width:100%;height:90px}
+#player{position:fixed;inset:0;border:0;width:100%;height:100%;z-index:5}#close{position:fixed;left:50%;top:6px;z-index:6}
+button,select,input,label.b{font:inherit;background:#323a46;color:#eee;border:0;border-radius:6px;padding:7px 9px}
+input[type=number]{width:64px}input[type=file]{display:none}
+#view{flex:1;min-height:0;touch-action:none}
+textarea{display:none;height:30%;background:#11151a;color:#9f9;font:13px monospace;border:0;padding:8px}
+
+/* Studio workspace */
+:root{--studio-bg:#151a22;--studio-panel:#202733;--studio-card:#293342;--studio-accent:#55c7a5;--studio-line:#394657}
+body{background:var(--studio-bg);color:#e8edf5}
+#bar,#studioNav{background:#111720;border-bottom:1px solid var(--studio-line);padding:8px;gap:7px}
+button,select,input,label.b,textarea{background:var(--studio-card);color:#e8edf5;border:1px solid var(--studio-line);border-radius:7px}
+button{cursor:pointer;transition:background .15s,border-color .15s}button:hover{border-color:var(--studio-accent);background:#344255}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--studio-accent);outline-offset:1px}
+#studioNav{display:flex;flex-wrap:wrap;align-items:center}
+#studioWorkspace{display:grid;grid-template-columns:minmax(190px,240px) minmax(260px,1fr) minmax(250px,330px);grid-template-rows:minmax(220px,1fr) auto;gap:7px;flex:1;min-height:0;padding:7px}
+.studio-panel{position:relative;display:flex;flex-direction:column;min-width:0;min-height:110px;overflow:auto;background:var(--studio-panel);border:1px solid var(--studio-line);border-radius:9px;resize:both}
+.studio-panel header{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;background:#252f3d;border-bottom:1px solid var(--studio-line);cursor:grab;font-weight:650}
+.studio-panel header button{padding:2px 7px}.studio-panel .panelBody{padding:9px;overflow:auto;min-height:0}
+#hierarchyPanel{grid-column:1;grid-row:1}#viewportPanel{grid-column:2;grid-row:1;resize:none}#inspectorPanel{grid-column:3;grid-row:1}#consolePanel{grid-column:1/4;grid-row:2;max-height:160px;resize:vertical}
+#view{height:100%;min-height:220px;border-radius:7px;overflow:hidden;background:#18212d}
+#props{max-height:none;overflow:visible;background:transparent;padding:0}
+#code{display:block;width:calc(100% - 18px);height:180px;box-sizing:border-box;resize:vertical}
+.hierarchy-item{display:flex;gap:7px;align-items:center;width:100%;text-align:left;margin:3px 0;padding:7px}
+.hierarchy-item.active{border-color:var(--studio-accent);background:#28463f}
+.studio-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.studio-grid label{display:flex;flex-direction:column;gap:3px;color:#aebacc;font-size:12px}.studio-grid input{width:100%;box-sizing:border-box}
+.studio-actions{display:flex;flex-wrap:wrap;gap:5px;margin:7px 0}
+#consoleOutput{font:12px ui-monospace,monospace;white-space:pre-wrap;color:#b8d5c9;max-height:95px;overflow:auto}
+.studio-hidden{display:none!important}.studio-pill{font-size:11px;color:#aebacc}
+body.compact #studioWorkspace{gap:3px;padding:3px}
+@media(max-width:850px){#studioWorkspace{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(200px,1fr) minmax(170px,auto) auto}#hierarchyPanel{grid-column:1;grid-row:1}#viewportPanel{grid-column:1/3;grid-row:2}#inspectorPanel{grid-column:2;grid-row:1}#consolePanel{grid-column:1/3;grid-row:3}}
+
+</style></head><body>
+<div id="bar">
+<label class="b go">Open game<input type="file" id="gameFile"></label>
+<button id="undo">↶ Undo</button><button id="redo">↷ Redo</button><button id="play" class="go">▶ Play</button><button id="export" class="go">Export Browser Apes</button>
+</div>
+<div class="row"><select id="map"></select><button id="newMap" class="go">New map</button><button data-tab="add">＋ Add</button><button data-tab="mapTab">Map</button><button data-tab="more">Save / More</button></div>
+<div class="row tab" id="add"><button id="addBox">Block</button><button data-p="platform">Platform</button><button data-p="wall">Wall</button><button data-p="bounce">Bounce pad</button><button data-p="mover">Moving platform</button><button data-p="vanish">Vanishing block</button><button data-p="teleport">Teleporter</button><button data-p="lava">Lava</button><button id="addGate">Gate</button><button id="addPad">Lobby button</button><label class="b">3D model<input type="file" id="model"></label></div>
+<div class="row tab" id="mapTab"><button id="delMap">Delete this map</button><button id="spawn">Set player spawn here</button><button id="start">Start game here</button><button id="top">Top view</button><button id="codeBtn">Game script</button></div>
+<div class="row tab" id="more"><button id="save">Save project</button><label class="b">Load project<input type="file" id="load"></label><button id="fresh">New project</button></div>
+<div id="msg">Step 1: open your latest Browser Apes game file.</div>
+<div id="runtimeNote" role="status">Browser Apes compatibility: open the game file first. Exports keep that game's original movement, climbing, collision, lobby, and map-loading code.</div>
+<div id="studioNav">
+  <button id="toolSelect" class="go" title="Select and move objects (Q)">↖ Select</button>
+  <button id="toolMove" title="Move tool (W)">✥ Move</button><button id="toolRotate" title="Rotate tool (E)">⟳ Rotate</button><button id="toolScale" title="Scale tool (R)">⇲ Scale</button>
+  <label class="studio-pill"><input id="snapToggle" type="checkbox" checked style="display:inline;width:auto"> Snap</label>
+  <select id="snapSize" title="Grid snap size"><option value=".25">0.25</option><option value=".5" selected>0.5</option><option value="1">1.0</option><option value="2">2.0</option></select>
+  <button id="duplicate" title="Duplicate selected object (Ctrl+D)">Duplicate</button><button id="groupObjects" title="Group selected objects">Group</button>
+  <select id="themeSelect" title="Editor theme"><option value="midnight">Midnight</option><option value="graphite">Graphite</option><option value="forest">Forest</option><option value="violet">Violet</option></select>
+  <button id="layoutSave">Save layout</button><button id="layoutLoad">Load layout</button><button id="panelToggle">Panels ▾</button>
+  <button id="extensionsBtn">Extensions</button><input type="file" id="extensionFile" accept=".json,.apeext" style="display:none">
+</div>
+<div id="studioWorkspace">
+ <section class="studio-panel" id="hierarchyPanel"><header><span>Scene hierarchy</span><button data-hide="hierarchyPanel" title="Hide panel">−</button></header><div class="panelBody"><div class="studio-actions"><button id="hierarchyRefresh">Refresh</button><button id="expandAll">Expand</button></div><div id="hierarchyList"></div></div></section>
+ <section class="studio-panel" id="viewportPanel"><header><span>3D Viewport <small class="studio-pill" id="activeToolLabel">Select / Move</small></span><button data-hide="viewportPanel" title="Hide panel">−</button></header><div class="panelBody" style="flex:1;min-height:0"><div id="view"></div></div></section>
+ <section class="studio-panel" id="inspectorPanel"><header><span>Inspector</span><button data-hide="inspectorPanel" title="Hide panel">−</button></header><div class="panelBody"><div id="props">Select an object in the scene hierarchy or viewport.</div><div id="studioInspector"></div></div></section>
+ <section class="studio-panel" id="consolePanel"><header><span>Console / diagnostics</span><div><button id="clearConsole">Clear</button><button data-hide="consolePanel" title="Hide panel">−</button></div></header><div class="panelBody"><div id="consoleOutput">Studio ready. Existing Browser Apes game integration is active.</div></div></section>
+</div>
+<div id="codeDock"><textarea id="code" spellcheck="false" placeholder="// runs in the game. Example:
+// api.onUpdate(dt => { if (api.map() === 'A' && api.player()[1] > 5) api.load('L') })"></textarea></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+/* this function is copied into the exported game */
+function RUNTIME(L){
+  const groups={},updates=[];
+  const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;
+  for(const r of L.removed){
+    const room=ROOMS[r.map];if(!room)continue;
+    const i=room.boxes.findIndex(b=>b.min.concat(b.max).every((v,n)=>Math.abs(v-r.box[n])<.01));if(i>=0)room.boxes.splice(i,1);
+    scene.traverse(o=>{if(o.isMesh&&o.geometry.type==='BoxGeometry'){const b=new T.Box3().setFromObject(o);if(b.min.toArray().concat(b.max.toArray()).every((v,n)=>Math.abs(v-r.box[n])<.02))o.visible=false}});
+  }
+  const scripted=[],later=[];
+  const live=k=>k.startsWith('C:')?currentMap==='C'&&k==='C:'+pick.mode:currentMap===k;
+  function attach(key,mesh,box,code){
+    const home=box&&{min:box.min.slice(),max:box.max.slice()},touch=[],tick=[];
+    const object={mesh,onTouch:f=>touch.push(f),onUpdate:f=>tick.push(f),
+      move(x,y,z){const d=[x,y,z],p=body.p,riding=box&&p[0]>box.min[0]-.2&&p[0]<box.max[0]+.2&&p[2]>box.min[2]-.2&&p[2]<box.max[2]+.2&&Math.abs(p[1]-box.max[1])<.35;
+        mesh.position.x+=x;mesh.position.y+=y;mesh.position.z+=z;if(box)d.forEach((v,i)=>{box.min[i]+=v;box.max[i]+=v;home.min[i]+=v;home.max[i]+=v;if(riding)p[i]+=v})},
+      show(on){mesh.visible=on;if(box){box.min[1]=on?home.min[1]:-999;box.max[1]=on?home.max[1]:-998}}};
+    const touching=()=>{const b=new T.Box3().setFromObject(mesh).expandByScalar(.3),p=body.p;
+      return [[p[0],p[1],p[2]],[p[0],p[1]+.6,p[2]],...body.hands.map(h=>h.at).filter(Boolean)].some(q=>b.containsPoint(new T.Vector3(...q)))};
+    try{new Function('object','api',code)(object,api);scripted.push({key,touch,tick,touching,was:false})}catch(e){report('Object script: '+e.message)}
+  }
+  for(const [key,m] of Object.entries(L.maps)){
+    const g=groups[key]=new T.Group();scene.add(g);g.visible=false;
+    if(!ROOMS[key])ROOMS[key]={spawn:[0,0,0],bounds:[-20,20,-20,20],boxes:[],gates:[]};
+    const room=ROOMS[key];if(m.spawn)room.spawn=m.spawn.slice();
+    for(const o of m.objects){
+      const [x,y,z]=o.p;
+      if(o.type==='box'){
+        const [w,h,d]=o.s,mesh=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color:o.color}));mesh.position.set(x,y,z);g.add(mesh);
+        const box={min:[x-w/2,y-h/2,z-d/2],max:[x+w/2,y+h/2,z+d/2]};if(o.solid!==false)room.boxes.push(box);
+        if(o.script)later.push(()=>attach(key,mesh,o.solid!==false?box:null,o.script));
+      }else if(o.type==='gate'){room.gates.push([x,z,o.to]);makeGate(g,x,1.35,z,parseInt(o.color.slice(1),16),{L:'LOBBY',A:'TRAINING',B:'ROOM B',C:'ARENA'}[o.to]||o.to)}
+      else if(T.GLTFLoader)new T.GLTFLoader().parse(bytes(L.assets[o.asset]),'',f=>{
+        const s=f.scene;s.position.set(x,y,z);s.rotation.y=o.ry;s.scale.setScalar(o.s[0]);g.add(s);
+        let box=null;if(o.solid){const b=new T.Box3().setFromObject(s);box={min:b.min.toArray(),max:b.max.toArray()};room.boxes.push(box)}
+        if(o.script)attach(key,s,box,o.script);
+      },e=>report('Model: '+e.message));
+      else report('3D models need GLTFLoader, which did not load.');
+    }
+  }
+  if(L.pads&&typeof pads!=='undefined'){
+    for(const d of pads){d.m.visible=false;lobbyGroup.children.forEach(o=>{if(Math.abs(o.position.x-d.x)<.01&&Math.abs(o.position.z-(d.z-.5))<.01&&Math.abs(o.position.y-1.5)<.01)o.visible=false})}
+    pads.length=0;
+    for(const o of L.pads){
+      const [x,,z]=o.p,m=new T.Mesh(new T.CylinderGeometry(.8,.8,.04,32),new T.MeshBasicMaterial({color:o.color,transparent:true,opacity:.35}));m.position.set(x,.02,z);lobbyGroup.add(m);
+      sign(o.label,x,1.5,z-.5,1.7);pads.push({key:o.key,value:o.key==='count'?+o.value:o.value,x,z,m});
+    }
+  }
+  let arena=null,hidden=[];
+  const same=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<.05),flat=b=>b.min.concat(b.max);
+  function useArena(mode){
+    const key='C:'+mode,own=ROOMS[key],cut=L.removed.filter(r=>r.map===key).map(r=>r.box);
+    if(!arena)arena={boxes:roomCBoxes.slice(),gates:ROOMS.C.gates.slice()};
+    hidden.forEach(o=>o.visible=true);hidden=[];
+    roomCBoxes.length=0;roomCBoxes.push(...arena.boxes.filter(b=>!cut.some(c=>same(flat(b),c))),...(own?own.boxes:[]));
+    mapCGroup.traverse(o=>{if(!o.isMesh||!o.visible)return;const b=new T.Box3().setFromObject(o),f=b.min.toArray().concat(b.max.toArray());if(cut.some(c=>same(f,c))){o.visible=false;hidden.push(o)}});
+    ROOMS.C.gates=arena.gates.concat(own?own.gates:[]);arenaNav=null;
+  }
+  const begin=startMatch;
+  startMatch=function(){useArena(pick.mode);for(const k in groups)if(k.startsWith('C:'))groups[k].visible=k==='C:'+pick.mode;begin()};
+  const original=loadRoom;
+  loadRoom=function(key,hx,hz){original(key,hx,hz);for(const k in groups)groups[k].visible=k===key;if(L.maps[key]&&L.maps[key].custom)$('info').textContent=L.maps[key].name;
+    if(key==='C'){const k='C:'+pick.mode;if(groups.C)groups.C.visible=true;if(groups[k]){groups[k].visible=true;const sp=L.maps[k].spawn;if(sp)body.p=sp.slice()}}};
+  const api={T,scene,map:()=>currentMap,player:()=>body.p,load:k=>loadRoom(k),onUpdate:f=>updates.push(f),
+    launch(x,y,z){body.p[1]+=.05;body.v=[x,y,z]},
+    teleport(x,y,z){body.p=[x,y,z];body.v=[0,0,0];body.hands.forEach(h=>{h.a=null;h.last=null;h.face=null})}};
+  later.forEach(f=>f());
+  updates.push(dt=>scripted.forEach(o=>{if(!live(o.key))return;const run=f=>{try{f(dt)}catch(e){report('Object script: '+e.message)}};o.tick.forEach(run);if(o.touch.length){const now=o.touching();if(now&&!o.was)o.touch.forEach(run);o.was=now}}));
+  try{new Function('api',L.code)(api)}catch(e){report('Script: '+e.message)}
+  const render=R3.render.bind(R3);let last=performance.now();
+  R3.render=(s,c)=>{const now=performance.now(),dt=Math.min(.05,(now-last)/1000);last=now;updates.forEach(f=>{try{f(dt)}catch(e){report('Script: '+e.message)}});render(s,c)};
+  let first=L.start;if(first.startsWith('C:')){pick.mode=first.slice(2);first='C'}
+  loadRoom(ROOMS[first]?first:'L');
+}
+
+const T=THREE,$=id=>document.getElementById(id),NAMES={L:'Lobby',A:'Training',B:'Room B',C:'Arena'};
+let level={maps:{},removed:[],assets:{},code:'',start:'L'},gameText='',gameName='browser-apes.html',base={},cur='L',sel=null,basePads=[];
+const say=t=>$('msg').textContent=t;
+const mapData=k=>level.maps[k]||(level.maps[k]={name:NAMES[k]||k,spawn:null,objects:[]});
+
+const R=new T.WebGLRenderer({antialias:true}),scene=new T.Scene(),cam=new T.PerspectiveCamera(60,1,.1,500),world=new T.Group();
+$('view').appendChild(R.domElement);scene.background=new T.Color(0x87b5e8);scene.add(new T.HemisphereLight(0xffffff,0x445566,1.1),new T.GridHelper(120,120,0x556677,0x333d49),world);
+const orbit={a:.6,b:.9,d:30,t:new T.Vector3()};
+function draw(){
+  const v=$('view');R.setSize(v.clientWidth,v.clientHeight,false);R.domElement.style.cssText='width:100%;height:100%';
+  cam.aspect=v.clientWidth/v.clientHeight;cam.updateProjectionMatrix();
+  cam.position.set(Math.sin(orbit.a)*Math.cos(orbit.b),Math.sin(orbit.b),Math.cos(orbit.a)*Math.cos(orbit.b)).multiplyScalar(orbit.d).add(orbit.t);cam.lookAt(orbit.t);
+  R.render(scene,cam);
+}
+const cache={};
+function build(){
+  while(world.children.length)world.remove(world.children[0]);
+  const m=mapData(cur),b=base[cur];
+  if(!level.pads&&basePads.length)level.pads=JSON.parse(JSON.stringify(basePads));
+  const add=(geo,color,p,ref,opt={})=>{const o=new T.Mesh(geo,new T.MeshLambertMaterial({color,...opt}));o.position.set(...p);o.userData.ref=ref;world.add(o);return o};
+  const same=(a,c)=>a.every((v,i)=>Math.abs(v-c[i])<.05),gone=a=>level.removed.some(r=>(r.map===cur||cur.startsWith('C:')&&r.map==='C')&&same(r.box,a));
+  if(b&&b.look)b.look.forEach(k=>{if(gone(k.b))return;const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(k.p,3));if(k.i)geo.setIndex(k.i);geo.computeVertexNormals();add(geo,k.c,[0,0,0],null,{side:T.DoubleSide})});
+  if(b)b.boxes.forEach(x=>{
+    if(gone(x))return;
+    add(new T.BoxGeometry(x[3]-x[0],x[4]-x[1],x[5]-x[2]),0x8899aa,[(x[0]+x[3])/2,(x[1]+x[4])/2,(x[2]+x[5])/2],{built:x},{transparent:true,opacity:b.look?.12:.6,depthWrite:false});
+  });
+  if(cur.startsWith('C:'))mapData('C').objects.forEach(o=>{if(o.type==='box')add(new T.BoxGeometry(...o.s),o.color,o.p,null)});
+  m.objects.forEach(o=>{
+    let mesh;
+    if(o.type==='box')mesh=add(new T.BoxGeometry(...o.s),o.color,o.p,o);
+    else if(o.type==='gate')mesh=add(new T.TorusGeometry(1.2,.15,8,24),o.color,[o.p[0],1.35,o.p[2]],o);
+    else{
+      mesh=add(new T.BoxGeometry(.4,.4,.4),0xff00ff,o.p,o);mesh.rotation.y=o.ry;mesh.scale.setScalar(o.s[0]);
+      if(cache[o.asset]){mesh.material.visible=false;const c=cache[o.asset].clone();c.traverse(n=>n.userData.ref=o);mesh.add(c)}
+    }
+    if(o===sel)world.add(new T.BoxHelper(mesh,0xffff00));
+  });
+  if(cur==='L')(level.pads||[]).forEach(o=>{
+    const mesh=add(new T.CylinderGeometry(.8,.8,.15,32),o.color,[o.p[0],.08,o.p[2]],o);
+    const c=document.createElement('canvas');c.width=512;c.height=128;const g=c.getContext('2d');g.fillStyle='#111827';g.fillRect(0,0,512,128);g.fillStyle='#fff';g.font='bold 52px system-ui';g.textAlign='center';g.fillText(o.label,256,82,490);
+    const tag=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c)}));tag.position.set(o.p[0],1.2,o.p[2]);tag.scale.set(2,.5,1);tag.userData.ref=o;world.add(tag);
+    if(o===sel)world.add(new T.BoxHelper(mesh,0xffff00));
+  });
+  const s=m.spawn||(b&&b.spawn)||[0,0,0];add(new T.ConeGeometry(.4,1.2,12),0x33ff77,[s[0],s[1]+.6,s[2]],null);
+  draw();record();
+}
+function focus(){
+  const b=base[cur],m=mapData(cur),sp=m.spawn||(b&&b.spawn)||[0,0,0],r=b&&b.bounds;
+  orbit.t.set(...(r?[(r[0]+r[1])/2,0,(r[2]+r[3])/2]:[sp[0],0,sp[2]]));orbit.d=r?Math.max(r[1]-r[0],r[3]-r[2])*1.5:35;orbit.b=1;orbit.a=0;
+}
+function loadAsset(id){new T.GLTFLoader().parse(Uint8Array.from(atob(level.assets[id]),c=>c.charCodeAt(0)).buffer,'',g=>{cache[id]=g.scene;build()},e=>say('Could not read that model.'))}
+function maps(){
+  const keys=[...new Set([...(Object.keys(base).length?Object.keys(base):['L','A','B','C']),...Object.keys(level.maps)])];
+  $('map').innerHTML='';keys.forEach(k=>$('map').add(new Option((level.maps[k]&&level.maps[k].custom&&level.maps[k].name)||NAMES[k]||k,k)));$('map').value=cur;
+}
+let advanced=false;
+function props(){
+  const p=$('props');p.innerHTML='';if(!sel){p.textContent='Tap an object to pick it. Then drag it, or use the buttons that appear here.';return}
+  const row=title=>{const d=document.createElement('div');d.className='line';const t=document.createElement('b');t.textContent=title;d.append(t);p.append(d);return d};
+  const btn=(d,n,f)=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{f();build()};d.append(b)};
+  const pair=(title,less,more,change)=>{const d=row(title);btn(d,less,()=>change(-1));btn(d,more,()=>change(1))};
+  if(sel.type==='box')['Width','Height','Depth'].forEach((n,i)=>pair(n,'− smaller','+ bigger',k=>{const step=i===1&&sel.s[i]<=1?.25:.5,old=sel.s[i];sel.s[i]=Math.max(.2,+(old+k*step).toFixed(2));if(i===1)sel.p[1]+=(sel.s[i]-old)/2}));
+  if(sel.type==='model'){pair('Size','− smaller','+ bigger',k=>sel.s=[+(sel.s[0]*(k>0?1.25:.8)).toFixed(3)]);pair('Turn','↺ left','↻ right',k=>sel.ry-=k*Math.PI/8)}
+  if(sel.type==='box'||sel.type==='model')pair('Up / down','▼ down','▲ up',k=>sel.p[1]=+(sel.p[1]+k*.5).toFixed(2));
+  const d=row('This object');
+  btn(d,'Copy',()=>{sel=JSON.parse(JSON.stringify(sel));sel.p[0]+=1;list(sel).push(sel);props()});
+  btn(d,'Delete',()=>{const a=list(sel);a.splice(a.indexOf(sel),1);sel=null;props()});
+  btn(d,'Done',()=>{sel=null;props()});
+  btn(d,advanced?'Less ▲':'Color, script… ▼',()=>{advanced=!advanced;props()});
+  if(!advanced&&sel.type!=='pad'&&sel.type!=='gate')return;
+  const field=(name,val,set,type)=>{const i=document.createElement('input');i.type=type;i.value=val;i.onchange=()=>{set(i.value);build()};row(name).append(i)};
+  const choose=(name,options,val,set)=>{const m=document.createElement('select');options.forEach(([v,t])=>m.add(new Option(t,v)));m.value=val;m.onchange=()=>{set(m.value);build();props()};row(name).append(m)};
+  if(sel.type==='gate')choose('Goes to',[...$('map').options].filter(o=>!o.value.startsWith('C:')).map(o=>[o.value,o.text]),sel.to,v=>sel.to=v);
+  if(sel.type==='pad'){field('Text',sel.label,v=>sel.label=v,'text');
+    const opts=[...['tag','infect','freeze','potato','banana'].map(v=>['mode:'+v,'Mode: '+v]),...['easy','normal','pro'].map(v=>['level:'+v,'Bot skill: '+v]),...[2,4,6].map(v=>['count:'+v,v+' bots'])];
+    choose('Does',opts,sel.key+':'+sel.value,v=>[sel.key,sel.value]=v.split(':'))}
+  if(sel.type!=='model')field('Color',sel.color,v=>sel.color=v,'color');
+  if(sel.type==='box')choose('Climb / collide?',[['1','Yes — solid and grabbable'],['0','No — decorative / pass-through']],sel.solid===false?'0':'1',v=>sel.solid=v==='1');
+  if(sel.type==='box'){
+    const help=document.createElement('div');help.style.cssText='font-size:12px;line-height:1.45;color:#b9c8d8;padding:4px 8px 8px';
+    help.textContent='Browser Apes uses solid map boxes for player collision and hand-grab climbing. Turn this off only for objects that should not block or support the player.';
+    p.append(help);
+  }
+  if(sel.type==='box'||sel.type==='model'){
+    const o=sel,code=document.createElement('textarea');code.value=o.script||'';code.placeholder='No script. Pick one above, or type your own.';code.spellcheck=false;code.oninput=()=>{o.script=code.value;record()};
+    choose('Script',[['','Pick a ready script…'],...Object.keys(SCRIPTS).map(k=>[k,k])],'',v=>{if(v)o.script=SCRIPTS[v]});p.append(code);
+    const help=document.createElement('div');help.style.cssText='font-size:12px;line-height:1.5;color:#b9c8d8;padding:6px 8px;background:#1b222b;border-radius:6px';
+    help.textContent='Object script API: object.onTouch(fn), object.onUpdate(dt => ...), object.move(dx,dy,dz), object.show(true/false). Game API: api.map(), api.player(), api.load(mapName), api.teleport(x,y,z), api.launch(x,y,z), api.onUpdate(fn). Touch scripts run when the player touches the object. Solid objects also enter Browser Apes collision / climbing boxes.';
+    p.append(help);
+  }
+}
+const list=o=>o.type==='pad'?level.pads:mapData(cur).objects;
+const here=()=>[Math.round(orbit.t.x*2)/2,0,Math.round(orbit.t.z*2)/2];
+function add(o){mapData(cur).objects.push(o);sel=o;build();props()}
+$('addBox').onclick=()=>{const p=here();p[1]=.5;add({type:'box',p,s:[2,1,2],color:'#d6a343'})};
+$('addGate').onclick=()=>add({type:'gate',p:here(),to:'L',color:'#55ff99'});
+$('addPad').onclick=()=>{if(!level.pads)return say('Open your game first.');if(cur!=='L')return say('Buttons go in the Lobby.');sel={type:'pad',p:here(),key:'mode',value:'tag',color:'#55ccff',label:'NEW BUTTON'};level.pads.push(sel);build();props()};
+const SCRIPTS={
+  bounce:"object.onTouch(() => api.launch(0, 8, 0))",
+  mover:"let t = 0\nobject.onUpdate(dt => {\n  const before = Math.sin(t)\n  t += dt\n  object.move((Math.sin(t) - before) * 4, 0, 0)\n})",
+  vanish:"let timer = 0\nobject.onTouch(() => { if (timer <= 0) timer = 4 })\nobject.onUpdate(dt => {\n  if (timer > 0) { timer -= dt; object.show(timer > 3 || timer <= 0) }\n})",
+  teleport:"object.onTouch(() => api.load('L'))   // change L to any map",
+  lava:"object.onTouch(() => api.load(api.map()))"};
+const PRESETS={platform:[[4,.3,4],'#d6a343',2],wall:[[4,3,.5],'#9a6545',1.5],bounce:[[2,.3,2],'#ff55cc',.15],mover:[[3,.3,3],'#55ccff',1],vanish:[[2,.3,2],'#eeeeee',1],teleport:[[1.5,2,1.5],'#7755ff',1],lava:[[4,.2,4],'#ff4411',.1]};
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const k=b.dataset.p,[size,color,y]=PRESETS[k],p=here();p[1]=y;add({type:'box',p,s:size.slice(),color,script:SCRIPTS[k]||''})});
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.id===b.dataset.tab&&!t.classList.contains('on')));draw()});
+$('top').onclick=()=>{orbit.b=1.5;orbit.a=0;draw()};
+/* undo and autosave: remember the project shortly after each change */
+const past=[],future=[];let now='',timer,restoring=false;
+const snapshot=()=>JSON.stringify({...level,assets:undefined});
+function record(){clearTimeout(timer);timer=setTimeout(()=>{const n=snapshot();if(n!==now){if(now&&!restoring){past.push(now);future.length=0;if(past.length>60)past.shift()}now=n;try{localStorage.setItem('apeEditor',JSON.stringify(level))}catch(e){say('Too big to autosave. Use Save project.')}}restoring=false},350)}
+function step(from,to){if(!from.length)return;to.push(snapshot());now=from.pop();restoring=true;level={...JSON.parse(now),assets:level.assets};sel=null;$('code').value=level.code;maps();build();props()}
+$('undo').onclick=()=>step(past,future);$('redo').onclick=()=>step(future,past);
+$('fresh').onclick=()=>{try{localStorage.removeItem('apeEditor')}catch(e){}location.reload()};
+$('play').onclick=()=>{
+  if(!gameText)return say('Open your game file first.');
+  const doc=made(),f=document.createElement('iframe'),x=document.createElement('button');
+  f.id='player';f.srcdoc=doc.includes('<![CDATA[')?doc.split('<![CDATA[')[1].split(']]]]><![CDATA[>')[0]:doc;x.id='close';x.textContent='✕ Back to editor';x.onclick=()=>{f.remove();x.remove()};document.body.append(f,x);
+};
+/* one tap: floor, spawn, exit gate, and a gate in the lobby that leads here */
+$('newMap').onclick=()=>{
+  let i=1;while(level.maps['Map '+i]||base['Map '+i])i++;const n='Map '+i;
+  level.maps[n]={name:n,custom:true,spawn:[0,0,4],objects:[{type:'box',p:[0,-.25,0],s:[40,.5,40],color:'#4f7f44'},{type:'gate',p:[0,0,-8],to:'L',color:'#55ff99'}]};
+  const lobby=mapData('L').objects,spots=[[5,47],[2,47],[-1.5,47],[4,39],[1,39],[-2,39],[-5,39]];
+  const free=spots.find(([x,z])=>!lobby.some(o=>o.type==='gate'&&Math.hypot(o.p[0]-x,o.p[2]-z)<2.8));
+  if(free)lobby.push({type:'gate',p:[free[0],0,free[1]],to:n,color:'#ffcc33'});
+  cur=n;sel=null;maps();focus();build();props();
+  say(free?n+' is ready. Its yellow gate is in the Lobby.':n+' is ready. The Lobby is full, so add a gate to it yourself.');
+};
+$('delMap').onclick=()=>{
+  if(!level.maps[cur]||!level.maps[cur].custom)return say('Only maps you made can be deleted.');
+  delete level.maps[cur];Object.values(level.maps).forEach(m=>m.objects=m.objects.filter(o=>o.to!==cur));
+  if(level.start===cur)level.start='L';say(cur+' deleted. Undo brings it back.');cur='L';sel=null;maps();focus();build();props();
+};
+$('map').onchange=e=>{cur=e.target.value;sel=null;focus();build();props()};
+$('spawn').onclick=()=>{const p=here();if(sel){p[0]=sel.p[0];p[2]=sel.p[2];p[1]=sel.type==='box'?sel.p[1]+sel.s[1]/2:0}mapData(cur).spawn=p;build();say('Spawn moved.')};
+$('start').onclick=()=>{level.start=cur;say('The game will start on '+$('map').selectedOptions[0].text)};
+$('codeBtn').onclick=()=>{const c=$('code');c.style.display=c.style.display==='block'?'none':'block';draw()};
+$('code').oninput=e=>level.code=e.target.value;
+const read=(input,how,done)=>{input.onchange=()=>{const f=input.files[0];if(!f)return;const r=new FileReader();r.onload=()=>done(r.result,f.name);r[how](f);input.value=''}};
+read($('model'),'readAsDataURL',(url,name)=>{const id=Date.now()+name;level.assets[id]=url.split(',')[1];add({type:'model',asset:id,p:here(),s:[1],ry:0,solid:true});loadAsset(id)});
+function useLevel(l){level=l;sel=null;const ks=Object.keys(l.maps);cur=ks.find(k=>l.maps[k].objects.length)||(l.removed[0]&&l.removed[0].map)||'L';$('code').value=l.code;Object.keys(l.assets).forEach(loadAsset);maps();focus();build();props()}
+/* the game lives inside an else{} block, so our code has to go inside it */
+function splice(doc,code){
+  const end=doc.lastIndexOf('<\/script>',doc.lastIndexOf('</body>')),at=/else\{\s*const T=THREE/.test(doc)?doc.lastIndexOf('}',end):end;
+  return doc.slice(0,at)+'\n'+code+'\n'+doc.slice(at);
+}
+const MOD=/\n\/\*APEMOD\*\/const APELEVEL=([\s\S]*?);\/\*E\*\/[\s\S]*?\/\*ENDMOD\*\/\n/;
+function openFile(text,name){
+  if(text.trim().startsWith('{')){try{useLevel(JSON.parse(text));say(gameText?'Project loaded.':'Project loaded. Now open your game file.')}catch(e){say('That project file is damaged.')}return}
+  const old=text.match(MOD);gameText=text.replace(MOD,'');gameName=name;
+  if(!gameText.includes('const ROOMS=')||!gameText.includes('function loadRoom')||!gameText.includes('activeGripBoxes'))return say('This file does not contain the Browser Apes room / climbing system this editor integrates with. No export was changed.');
+  if(old)useLevel(JSON.parse(old[1]));
+  /* run the game hidden and ask it where its built-in blocks are */
+  const doc=gameText.includes('<![CDATA[')?gameText.split('<![CDATA[')[1].split(']]]]><![CDATA[>')[0]:gameText;
+  const spy='const shape=g=>{const out=[];g.updateMatrixWorld(true);g.traverse(o=>{if(!o.isMesh||!o.visible||!o.geometry.attributes.position)return;const m=[].concat(o.material)[0],q=o.geometry.clone().applyMatrix4(o.matrixWorld),b=new T.Box3().setFromObject(o);out.push({p:Array.from(q.attributes.position.array),i:q.index?Array.from(q.index.array):null,c:m.color?m.color.getHex():8947848,b:b.min.toArray().concat(b.max.toArray())})});return out};const list=typeof pads==="undefined"?[]:pads.map(d=>{d.m.visible=false;lobbyGroup.children.forEach(o=>{if(Math.abs(o.position.x-d.x)<.01&&Math.abs(o.position.z-(d.z-.5))<.01&&Math.abs(o.position.y-1.5)<.01)o.visible=false});return{type:"pad",p:[d.x,0,d.z],key:d.key,value:d.value,color:"#"+d.m.material.color.getHexString(),label:d.key==="mode"?MODES[d.value].name:String(d.value).toUpperCase()+" BOTS"}});const seen={};for(const k in ROOMS){try{loadRoom(k)}catch(e){}seen[k]=scene.children.filter(o=>o.visible)}const always=scene.children.filter(o=>Object.values(seen).every(v=>v.includes(o))),looks={};for(const k in seen)looks[k]=seen[k].filter(o=>!always.includes(o)).flatMap(shape);parent.postMessage({looks,list,modes:typeof MODES==="undefined"?{}:Object.fromEntries(Object.entries(MODES).map(([k,m])=>[k,m.name])),rooms:Object.fromEntries(Object.entries(ROOMS).map(([k,r])=>[k,{spawn:r.spawn,bounds:r.bounds,boxes:r.boxes.map(b=>[...b.min,...b.max])}]))},"*");R3.setAnimationLoop(null);';
+  const f=document.createElement('iframe');f.style.display='none';f.sandbox='allow-scripts allow-same-origin';f.srcdoc=splice(doc,spy);document.body.appendChild(f);
+  say('Reading maps…');
+  addEventListener('message',function got(e){if(e.source!==f.contentWindow)return;removeEventListener('message',got);basePads=e.data.list;base=e.data.rooms;for(const k in base)base[k].look=e.data.looks[k];if(base.C){NAMES.C='Arena (all modes)';for(const k in e.data.modes){base['C:'+k]={...base.C};NAMES['C:'+k]='Arena: '+e.data.modes[k]}}f.remove();focus();maps();build();say('Loaded '+name+' ('+Object.keys(base).length+' maps). Browser Apes runtime detected; solid objects use its collision / climbing boxes.')});
+}
+read($('gameFile'),'readAsText',openFile);
+function made(){
+  const json=JSON.stringify(level).replace(/</g,'\\u003c').replace(/>/g,'\\u003e');
+  const mod='/*APEMOD*/const APELEVEL='+json+';/*E*/('+RUNTIME+')(APELEVEL);/*ENDMOD*/';
+  return splice(gameText,mod);
+}
+$('export').onclick=()=>{
+  if(!gameText)return say('Open your game file first.');
+  download(made(),gameName.replace(/(-edited)?\.(\w+)$/,'-edited.$2'));
+};
+function download(text,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:name.endsWith('.svg')?'image/svg+xml':'text/html'}));a.download=name;a.click();say('Saved '+name)}
+$('save').onclick=()=>download(JSON.stringify(level),'apes-project.json');
+read($('load'),'readAsText',openFile);
+
+/* camera and dragging */
+const ray=new T.Raycaster(),pts=new Map();let drag=null,pinch=0;
+const aim=e=>{const r=R.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:1-(e.clientY-r.top)/r.height*2},cam)};
+const ground=y=>ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-y),new T.Vector3());
+R.domElement.onpointerdown=e=>{
+  R.domElement.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);aim(e);drag=null;pinch=0;
+  const hit=ray.intersectObjects(world.children,true).find(h=>h.object.userData.ref);if(!hit||pts.size>1)return;
+  let o=hit.object.userData.ref;
+  if(o.built){ /* turn a built-in block into one you can edit */
+    const x=o.built;level.removed.push({map:cur,box:x});
+    const seen=(base[cur].look||[]).find(k=>k.b.every((v,i)=>Math.abs(v-x[i])<.05));
+    o={type:'box',p:[(x[0]+x[3])/2,(x[1]+x[4])/2,(x[2]+x[5])/2],s:[x[3]-x[0],x[4]-x[1],x[5]-x[2]],color:seen?'#'+seen.c.toString(16).padStart(6,'0'):'#8899aa'};mapData(cur).objects.push(o);
+  }
+  sel=o;const g=ground(o.p[1]);if(g)drag={dx:o.p[0]-g.x,dz:o.p[2]-g.z};build();props();
+};
+R.domElement.onpointermove=e=>{
+  const old=pts.get(e.pointerId);if(!old)return;const dx=e.clientX-old[0],dy=e.clientY-old[1];pts.set(e.pointerId,[e.clientX,e.clientY]);
+  if(pts.size===2){ /* two fingers: zoom and slide */
+    const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)orbit.d=Math.max(3,orbit.d*pinch/d);pinch=d;pan(dx/2,dy/2);drag=null;
+  }else if(drag&&sel){aim(e);const g=ground(sel.p[1]);if(g){sel.p[0]=Math.round((g.x+drag.dx)*4)/4;sel.p[2]=Math.round((g.z+drag.dz)*4)/4}}
+  else if(e.buttons===2||e.shiftKey)pan(dx,dy);
+  else{orbit.a-=dx*.008;orbit.b=Math.max(.1,Math.min(1.5,orbit.b+dy*.008))}
+  build();
+};
+function pan(dx,dy){const k=orbit.d*.0018,c=Math.cos(orbit.a),s=Math.sin(orbit.a);orbit.t.x-=(dx*c+dy*s)*k;orbit.t.z-=(dy*c-dx*s)*k}
+R.domElement.onpointerup=R.domElement.onpointercancel=e=>{pts.delete(e.pointerId);if(drag)props();drag=null;pinch=0};
+R.domElement.onwheel=e=>{e.preventDefault();orbit.d=Math.max(3,Math.min(150,orbit.d*(e.deltaY>0?1.1:.9)));draw()};
+R.domElement.oncontextmenu=e=>e.preventDefault();
+addEventListener('resize',draw);maps();
+let saved=null;try{saved=JSON.parse(localStorage.getItem('apeEditor'))}catch(e){}
+if(saved&&saved.maps){useLevel(saved);say('Your last work is back. Now tap Open game.')}else build();
+
+/* Browser Apes Studio layer: additive editor features; exported game runtime remains intact. */
+const Studio={tool:'select',snap:true,panels:{},extensions:[],groups:{},console:[],customPanels:[]};
+const studioLog=(s,kind='info')=>{const line='['+kind.toUpperCase()+'] '+s;Studio.console.push(line);if(Studio.console.length>150)Studio.console.shift();const el=$('consoleOutput');if(el)el.textContent=Studio.console.join('\n');};
+const studioButton=(id,fn)=>{const el=$(id);if(el)el.onclick=fn};
+function selectedList(){return sel?list(sel):[]}
+function refreshHierarchy(){
+ const root=$('hierarchyList');if(!root)return;root.innerHTML='';
+ const addGroup=(name,items)=>{const h=document.createElement('b');h.textContent=name+' ('+items.length+')';root.append(h);
+ items.forEach((o,i)=>{const b=document.createElement('button');b.className='hierarchy-item'+(o===sel?' active':'');b.textContent=(o.type||'object')+' #'+(i+1)+(o.name?' · '+o.name:'');b.onclick=()=>{sel=o;props();refreshHierarchy();};root.append(b)})};
+ addGroup(cur, mapData(cur).objects);if(cur==='L'&&level.pads)addGroup('Lobby buttons',level.pads);
+}
+function inspectorField(label,value,apply,type='number',step='.1'){
+ const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement('input');input.type=type;input.value=value;
+ if(type==='number'){input.step=step;input.addEventListener('change',()=>{const n=Number(input.value);if(Number.isFinite(n)){apply(n);build();props();refreshHierarchy()}})}
+ else input.addEventListener('change',()=>{apply(input.value);build();props()});
+ wrap.append(input);return wrap;
+}
+function buildStudioInspector(){
+ const host=$('studioInspector');if(!host)return;host.innerHTML='';
+ if(!sel){host.textContent='Select an object to edit its transform and properties.';return}
+ const o=sel;const grid=document.createElement('div');grid.className='studio-grid';
+ ['X','Y','Z'].forEach((axis,i)=>grid.append(inspectorField('Position '+axis,o.p[i],v=>o.p[i]=v)));
+ if(o.type==='box')['Width','Height','Depth'].forEach((axis,i)=>grid.append(inspectorField(axis,o.s[i],v=>o.s[i]=Math.max(.05,v))));
+ if(o.type==='model')grid.append(inspectorField('Uniform scale',o.s[0],v=>o.s=[Math.max(.01,v)]));
+ grid.append(inspectorField('Rotation Y (°)',Math.round((o.ry||0)*180/Math.PI),v=>o.ry=v*Math.PI/180));
+ if(o.color)grid.append(inspectorField('Color',o.color,v=>o.color=v,'color'));
+ host.append(grid);
+ const actions=document.createElement('div');actions.className='studio-actions';
+ const make=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=()=>{fn();build();props();refreshHierarchy()};actions.append(b)};
+ make('Reset rotation',()=>o.ry=0);make('Center view',()=>{orbit.t.set(...o.p);draw()});
+ make('Toggle collision',()=>{if(o.type==='box'||o.type==='model')o.solid=o.solid===false?true:false});
+ host.append(actions);
+ const custom=document.createElement('details');custom.open=true;const summary=document.createElement('summary');summary.textContent='Custom properties';custom.append(summary);
+ const area=document.createElement('textarea');area.style.cssText='display:block;width:100%;height:70px';area.value=JSON.stringify(o.custom||{},null,2);
+ const apply=document.createElement('button');apply.textContent='Apply JSON properties';apply.onclick=()=>{try{const v=JSON.parse(area.value);if(!v||Array.isArray(v)||typeof v!=='object')throw Error('Expected an object');o.custom=v;studioLog('Custom properties applied.')}catch(e){studioLog(e.message,'error')}};custom.append(area,apply);host.append(custom);
+}
+const oldProps=props;props=function(){oldProps();buildStudioInspector();refreshHierarchy()};
+function setTool(tool){Studio.tool=tool;$('activeToolLabel').textContent=({select:'Select / Move',move:'Move',rotate:'Rotate',scale:'Scale'})[tool];['toolSelect','toolMove','toolRotate','toolScale'].forEach((id,i)=>$(id).classList.toggle('go', ['select','move','rotate','scale'][i]===tool));}
+[['toolSelect','select'],['toolMove','move'],['toolRotate','rotate'],['toolScale','scale']].forEach(([id,t])=>studioButton(id,()=>setTool(t)));
+studioButton('duplicate',()=>{if(!sel)return say('Select an object first.');const clone=JSON.parse(JSON.stringify(sel));clone.p[0]+=Number($('snapSize').value);list(sel).push(clone);sel=clone;build();props();studioLog('Object duplicated.')});
+studioButton('groupObjects',()=>{if(!sel)return say('Select an object first.');const id='group-'+Date.now();sel.group=id;Studio.groups[id]=[sel];studioLog('Created group '+id+'. Select additional objects and use Group to add them.');record()});
+studioButton('hierarchyRefresh',refreshHierarchy);studioButton('expandAll',()=>document.querySelectorAll('#hierarchyList details').forEach(x=>x.open=true));
+studioButton('clearConsole',()=>{Studio.console=[];$('consoleOutput').textContent='Console cleared.'});
+studioButton('layoutSave',()=>{const data={panels:{},theme:$('themeSelect').value};document.querySelectorAll('.studio-panel').forEach(p=>data.panels[p.id]={width:p.style.width,height:p.style.height,display:p.style.display});try{localStorage.setItem('apeStudioLayout',JSON.stringify(data));say('Studio layout saved.')}catch(e){say('Could not save layout.')}});
+studioButton('layoutLoad',()=>{try{const d=JSON.parse(localStorage.getItem('apeStudioLayout')||'{}');Object.entries(d.panels||{}).forEach(([id,v])=>{const p=$(id);if(p){p.style.width=v.width||'';p.style.height=v.height||'';p.style.display=v.display||''}});if(d.theme){$('themeSelect').value=d.theme;applyTheme(d.theme)}say('Studio layout loaded.')}catch(e){say('No saved layout found.')}});
+studioButton('panelToggle',()=>document.querySelectorAll('.studio-panel').forEach(p=>p.classList.toggle('studio-hidden')));
+function applyTheme(t){const themes={midnight:['#151a22','#202733','#293342','#55c7a5'],graphite:['#171717','#242424','#303030','#e2a85b'],forest:['#101d1a','#1b302a','#29443a','#76d6a7'],violet:['#191526','#28213b','#393052','#c39bff']};const v=themes[t]||themes.midnight;document.documentElement.style.setProperty('--studio-bg',v[0]);document.documentElement.style.setProperty('--studio-panel',v[1]);document.documentElement.style.setProperty('--studio-card',v[2]);document.documentElement.style.setProperty('--studio-accent',v[3]);}
+$('themeSelect').onchange=e=>applyTheme(e.target.value);
+document.querySelectorAll('[data-hide]').forEach(b=>b.onclick=()=>{$(b.dataset.hide).classList.add('studio-hidden')});
+/* Drag panel headers to reposition in the workspace; CSS resize handles panel sizing. */
+document.querySelectorAll('.studio-panel header').forEach(h=>{h.addEventListener('dragstart',e=>e.preventDefault());h.addEventListener('pointerdown',e=>{if(e.target.tagName==='BUTTON')return;const panel=h.parentElement;panel.style.zIndex=10;const startX=e.clientX,startY=e.clientY,rect=panel.getBoundingClientRect();const move=m=>{panel.style.transform='translate('+(m.clientX-startX)+'px,'+(m.clientY-startY)+'px)'};const up=()=>{panel.style.zIndex='';window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up,{once:true})})});
+/* Import/export real extension manifests: custom panel HTML is sanitized to text; tools are callable JS. */
+studioButton('extensionsBtn',()=>{const choice=confirm('OK: import an extension manifest. Cancel: export a starter manifest.');if(choice){$('extensionFile').click()}else{const manifest={name:'My Browser Apes Extension',version:1,panels:[{id:'notes',title:'Project Notes',content:'Write project notes here.'}],tools:[],inspectors:[],contextMenu:[]};download(JSON.stringify(manifest,null,2),'browser-apes-extension.json')}});
+$('extensionFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const ext=JSON.parse(r.result);if(!ext||!Array.isArray(ext.panels||[])||!Array.isArray(ext.tools||[]))throw Error('Invalid extension manifest');(ext.panels||[]).forEach(p=>{const sec=document.createElement('section');sec.className='studio-panel';sec.id='ext-'+String(p.id||'panel').replace(/[^a-z0-9_-]/gi,'');const head=document.createElement('header');head.textContent=p.title||'Extension panel';const body=document.createElement('div');body.className='panelBody';body.textContent=String(p.content||'');sec.append(head,body);$('studioWorkspace').append(sec);Studio.customPanels.push(sec.id)});(ext.tools||[]).forEach(t=>{if(t.name&&t.code){const b=document.createElement('button');b.textContent=t.name;b.title='Imported extension tool';b.onclick=()=>{try{new Function('editor','level','selected',t.code)({log:studioLog,refresh:()=>{build();props()}},level,sel)}catch(err){studioLog(err.message,'error')}};$('studioNav').append(b)}});Studio.extensions.push(ext.name||f.name);studioLog('Imported extension '+(ext.name||f.name));say('Extension imported.')}catch(err){studioLog('Extension import failed: '+err.message,'error');say('Invalid extension file.')} };r.readAsText(f);e.target.value=''};
+/* Save custom extension bundle. */
+const exportExtension=()=>download(JSON.stringify({name:'Browser Apes custom extension',version:1,panels:Studio.customPanels.map(id=>({id,title:id,content:'Custom panel'})),tools:[]},null,2),'browser-apes-extension.json');
+/* Keyboard shortcuts */
+window.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select,[contenteditable=true]'))return;if(e.ctrlKey&&e.key.toLowerCase()==='d'){e.preventDefault();$('duplicate').click()}else if(e.key.toLowerCase()==='q')setTool('select');else if(e.key.toLowerCase()==='w')setTool('move');else if(e.key.toLowerCase()==='e')setTool('rotate');else if(e.key.toLowerCase()==='r')setTool('scale');else if(e.key==='Delete'&&sel){const a=list(sel);a.splice(a.indexOf(sel),1);sel=null;build();props()}});
+/* Environment controls are stored in project metadata and previewed in editor. */
+const env=document.createElement('section');env.className='studio-panel';env.id='environmentPanel';env.innerHTML='<header><span>World environment</span><button data-hide="environmentPanel">−</button></header><div class="panelBody"></div>';$('studioWorkspace').append(env);
+const envBody=env.querySelector('.panelBody');
+const envColor=document.createElement('label');envColor.textContent='Sky color ';const sky=document.createElement('input');sky.type='color';sky.value='#87b5e8';envColor.append(sky);envBody.append(envColor);
+const lightLabel=document.createElement('label');lightLabel.textContent='Ambient light ';const light=document.createElement('input');light.type='range';light.min='0';light.max='3';light.step='.1';light.value='1.1';lightLabel.append(light);envBody.append(lightLabel);
+const waterBtn=document.createElement('button');waterBtn.textContent='Add water surface';waterBtn.onclick=()=>{const p=here();p[1]=0;add({type:'box',p,s:[20,.08,20],color:'#287db5',solid:false,custom:{material:'water'}});studioLog('Water surface added as a non-solid editable surface.')};envBody.append(waterBtn);
+sky.oninput=()=>{scene.background=new T.Color(sky.value);level.environment={...(level.environment||{}),sky:sky.value};record()};
+light.oninput=()=>{scene.children.filter(x=>x.isHemisphereLight).forEach(x=>x.intensity=+light.value);level.environment={...(level.environment||{}),ambient:+light.value};draw();record()};
+env.querySelector('[data-hide]').onclick=()=>env.classList.add('studio-hidden');
+/* Preserve scene environment in projects and initialize new controls. */
+if(level.environment){if(level.environment.sky){sky.value=level.environment.sky;scene.background=new T.Color(sky.value)}if(level.environment.ambient!=null){light.value=level.environment.ambient;scene.children.filter(x=>x.isHemisphereLight).forEach(x=>x.intensity=+light.value)}}
+const oldBuild=build;build=function(){oldBuild();refreshHierarchy()};
+const oldDraw=draw;draw=function(){oldDraw()};
+R.domElement.addEventListener('pointerdown',()=>{if(sel)studioLog('Selected '+sel.type+'.')});
+studioLog('Studio extensions, inspector, hierarchy, layout, themes and transform controls initialized.');
+setTool('select');refreshHierarchy();props();
+
+</script></body></html>
+
+  ]]></script>
+
+  <script><![CDATA[
+    document.getElementById("frame").srcdoc = document.getElementById("page").textContent;
+  ]]></script>
+</svg>
