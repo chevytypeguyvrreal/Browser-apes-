@@ -1,0 +1,296 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+  <foreignObject width="100%" height="100%">
+    <iframe xmlns="http://www.w3.org/1999/xhtml" id="frame" style="width:100%;height:100%;border:0"></iframe>
+  </foreignObject>
+
+  <script xmlns="http://www.w3.org/1999/xhtml" type="text/plain" id="page"><![CDATA[
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>Web Apes</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#87b5e8;font:15px system-ui;touch-action:none;user-select:none}canvas{display:block}
+.pad{bottom:18px;display:block}#tl{left:12px}#tr{left:84px}#view{right:12px;top:10px;padding:9px 14px}#jump{right:12px}button{position:fixed;font:700 16px system-ui;border:0;border-radius:12px;padding:14px 20px;background:#111827;color:#fff}#vr{left:50%;bottom:72px;transform:translateX(-50%)}
+#speed{position:fixed;left:10px;top:66px;color:#fff;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none}#name{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);color:#fff;font:900 22px system-ui;text-shadow:0 2px 4px #000;pointer-events:none;white-space:nowrap}#info{max-width:62%;pointer-events:none;position:fixed;left:10px;top:10px;background:#0009;color:#fff;padding:8px 12px;border-radius:10px}</style></head><body>
+<div id="name">WEB APES</div><div id="info">Loading...</div><div id="speed"></div><button id="vr" hidden>Enter VR</button><button id="tl" class="pad">&#8634;</button><button id="tr" class="pad">&#8635;</button><button id="view">View</button><button id="jump" class="pad">Jump</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* gorilla movement. p = where your body is, hands = where your real hands are, relative to your head */
+const R=.08,ARM=1.4,GRAV=9.8,EDGE=20,HEADMIN=.35;
+const gripBoxes=[];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function newBody(){return{p:[0,0,0],v:[0,0,0],hist:[],hands:[{a:null,at:[0,0,0]},{a:null,at:[0,0,0]}]}}
+/* head = head position measured from p. rel = [hand or null, hand or null] measured from the head */
+function step(b,head,rel,dt){
+  const p=b.p,v=b.v,was=b.hands.some(h=>h.a),before=p.slice();
+  dt=clamp(dt,.001,.033);
+
+  if(!was){
+    v[1]=Math.max(-12,v[1]-GRAV*dt);
+    for(let i=0;i<3;i++)p[i]+=v[i]*dt;
+  }else{
+    /* A planted hand supports the body without injecting a large upward impulse. */
+    p[1]-=.12*dt;
+  }
+
+  let correction=[0,0,0],count=0;
+  b.hands.forEach((h,k)=>{
+    if(!rel[k]){h.a=null;return}
+    const w=[0,1,2].map(i=>p[i]+head[i]+rel[k][i]*ARM);
+    let anchor=null,best=Infinity;
+
+    /* Ground contact: the default hand pose is deliberately low enough to reach the floor. */
+    if(Math.abs(w[0])<EDGE&&Math.abs(w[2])<EDGE&&p[1]+head[1]>0&&w[1]<R+.015){
+      anchor=[w[0],R,w[2]];
+      best=Math.abs(w[1]-R);
+    }
+
+    /* Solid object contact. */
+    for(const box of gripBoxes){
+      const q=[0,1,2].map(i=>clamp(w[i],box.min[i],box.max[i]));
+      let d=[0,1,2].map(i=>w[i]-q[i]),dist=Math.hypot(...d);
+      if(dist<R+.025&&dist<best){
+        if(dist<1e-5){
+          const faces=[
+            [w[0]-box.min[0],[-1,0,0]],[box.max[0]-w[0],[1,0,0]],
+            [w[1]-box.min[1],[0,-1,0]],[box.max[1]-w[1],[0,1,0]],
+            [w[2]-box.min[2],[0,0,-1]],[box.max[2]-w[2],[0,0,1]]
+          ].sort((x,y)=>x[0]-y[0]);
+          d=faces[0][1];dist=0;
+        }else d=d.map(x=>x/dist);
+        anchor=[q[0]+d[0]*R,q[1]+d[1]*R,q[2]+d[2]*R];
+        best=dist;
+      }
+    }
+
+    if(!anchor){h.a=null;h.at=w;return}
+    if(!h.a)h.a=anchor.slice();
+    for(let i=0;i<3;i++)correction[i]+=h.a[i]-w[i];
+    count++;
+    h.at=h.a.slice();
+  });
+
+  if(count){
+    for(let i=0;i<3;i++)correction[i]/=count;
+    /* Cap each frame's correction to prevent collision jitter and launch-like flinging. */
+    const mag=Math.hypot(...correction),maxStep=5.0*dt;
+    if(mag>maxStep)correction=correction.map(x=>x*maxStep/mag);
+    for(let i=0;i<3;i++)p[i]+=correction[i];
+
+    const moved=correction.map(x=>x/dt);
+    if(Math.hypot(moved[0],moved[1],moved[2])>.12){
+      b.hist.push(moved);
+      if(b.hist.length>5)b.hist.shift();
+    }
+    v[0]=v[1]=v[2]=0;
+  }else if(was&&b.hist.length){
+    /* Release impulse is based on recent, bounded movement only. */
+    for(let i=0;i<3;i++)v[i]=b.hist.reduce((sum,x)=>sum+x[i],0)/b.hist.length*.55;
+    const speed=Math.hypot(...v),maxSpeed=3.5;
+    if(speed>maxSpeed)for(let i=0;i<3;i++)v[i]*=maxSpeed/speed;
+    v[1]=clamp(v[1],-2.5,3.5);
+    b.hist=[];
+  }
+
+  /* Keep the player's center outside solid objects with a small, bounded correction. */
+  const center=[p[0]+head[0],p[1]+head[1],p[2]+head[2]],radius=.22;
+  for(const box of gripBoxes){
+    const q=[0,1,2].map(i=>clamp(center[i],box.min[i],box.max[i]));
+    let d=center.map((x,i)=>x-q[i]),dist=Math.hypot(...d);
+    if(dist<radius){
+      if(dist<1e-5){
+        const faces=[
+          [center[0]-box.min[0],[-1,0,0]],[box.max[0]-center[0],[1,0,0]],
+          [center[1]-box.min[1],[0,-1,0]],[box.max[1]-center[1],[0,1,0]],
+          [center[2]-box.min[2],[0,0,-1]],[box.max[2]-center[2],[0,0,1]]
+        ].sort((x,y)=>x[0]-y[0]);
+        d=faces[0][1];dist=0;
+      }else d=d.map(x=>x/dist);
+      const push=Math.min(radius-dist,.08);
+      for(let i=0;i<3;i++){
+        p[i]+=d[i]*push;
+        center[i]+=d[i]*push;
+      }
+      const vn=v[0]*d[0]+v[1]*d[1]+v[2]*d[2];
+      if(vn<0)for(let i=0;i<3;i++)v[i]-=vn*d[i];
+    }
+  }
+
+  const over=Math.abs(p[0]+head[0])<EDGE&&Math.abs(p[2]+head[2])<EDGE;
+  const low=Math.max(-p[1],HEADMIN-(p[1]+head[1]));
+  if(over&&low>0&&low<1){
+    p[1]+=low;
+    if(v[1]<0)v[1]=0;
+    const f=Math.max(0,1-6*dt);
+    v[0]*=f;v[2]*=f;
+  }
+  return p[1]+head[1]<-15;
+}
+
+const $=i=>document.getElementById(i);
+if(!window.THREE)$("info").textContent="Couldn't load the 3D engine. Check your internet.";
+else{
+const T=THREE,R3=new T.WebGLRenderer({antialias:true});R3.setSize(innerWidth,innerHeight);R3.setPixelRatio(Math.min(1.5,devicePixelRatio));R3.xr.enabled=true;document.body.appendChild(R3.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x87b5e8);
+const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.05,200),rig=new T.Group();rig.add(cam);scene.add(rig);
+scene.add(new T.HemisphereLight(0xffffff,0x556644,1));
+/* baseplate with squares so you can see yourself moving */
+const c=document.createElement("canvas");c.width=c.height=128;const g=c.getContext("2d");g.fillStyle="#5b8f4e";g.fillRect(0,0,128,128);g.fillStyle="#4f7f44";g.fillRect(0,0,64,64);g.fillRect(64,64,64,64);
+const tex=new T.CanvasTexture(c);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(20,20);
+const plate=new T.Mesh(new T.BoxGeometry(40,1,40),new T.MeshLambertMaterial({map:tex}));plate.position.y=-.5;scene.add(plate);
+
+/* LOCOMOTION TEST COURSE: walls, bars, ledges and obstacles. */
+function gripBox(name,x,y,z,w,h,d,color){
+  const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color}));
+  mesh.position.set(x,y,z);scene.add(mesh);
+  gripBoxes.push({name,min:[x-w/2,y-h/2,z-d/2],max:[x+w/2,y+h/2,z+d/2]});
+  return mesh;
+}
+function beam(a,b,r=.09,color=0xffcc55){
+  const A=new T.Vector3(...a),B=new T.Vector3(...b),delta=B.clone().sub(A);
+  const m=new T.Mesh(new T.CylinderGeometry(r,r,delta.length(),10),new T.MeshLambertMaterial({color}));
+  m.position.copy(A).add(B).multiplyScalar(.5);m.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.normalize());scene.add(m);
+  gripBoxes.push({name:"bar",min:[Math.min(a[0],b[0])-r,Math.min(a[1],b[1])-r,Math.min(a[2],b[2])-r],max:[Math.max(a[0],b[0])+r,Math.max(a[1],b[1])+r,Math.max(a[2],b[2])+r]});
+}
+gripBox("climbing wall",-5,2,-5,1,4,7,0x9b7653);
+gripBox("climbing wall",5,2,-5,1,4,7,0x8d9aaa);
+gripBox("platform",0,2,-9,5,.35,3,0x3d9b75);
+gripBox("step",0,.65,-3,2,.35,2,0xd5a34a);
+gripBox("overhang",0,4,-5,5,.35,2,0x7755bb);
+for(let i=0;i<5;i++)beam([-2+i,4.4,-7],[-1.25+i,4.4,-7],.09,0xffd34e);
+beam([-7,.25,-2],[-7,3.8,-2],.13,0x4cc9f0);
+gripBox("low tunnel",0,1,-14,4,2,3,0x687a91);
+gripBox("launch pad",8,.15,-2,3,.3,3,0x35b6a1);
+gripBox("balance beam",8,1,-8,1,.3,7,0xe5b84b);
+gripBox("climb tower",11,2,-5,1.4,4,1.4,0xd46b58);
+const balls=[0xff5544,0x4488ff].map(col=>{const m=new T.Mesh(new T.SphereGeometry(R,20,14),new T.MeshLambertMaterial({color:col}));scene.add(m);return m});
+const me=new T.Mesh(new T.SphereGeometry(.16,20,14),new T.MeshLambertMaterial({color:0x8a5a33}));scene.add(me);
+let body=newBody(),yaw=0,lift=null,snapped=false,pressed=false,last=0;
+const turn=(v,a)=>[v[0]*Math.cos(a)+v[2]*Math.sin(a),v[1],-v[0]*Math.sin(a)+v[2]*Math.cos(a)];
+const reset=()=>{body=newBody();lift=null};
+/* phone and computer: you move a hand yourself, with the same physics as the headset.
+   phone: swipe. computer: hold a mouse button (or F / J) and flick the mouse. */
+const keys={},thumbs=[null,null],head=[0,1,0],REACH=4;      /* REACH = how fast a real arm moves, metres a second */
+let behind=true,jumpT=0,spin=0,pitch=-.45;
+const can=R3.domElement,jump=()=>{if(jumpT<=0)jumpT=.22};
+const REST=s=>[s*.25,-.66,-.55];
+const grab=(k,id,x,y)=>{thumbs[k]={id,x,y,dx:0,dy:0,dir:null,pushAt:0,up:false}};
+const pose=[REST(-1),REST(1)];
+/* your hand follows your thumb. dragging past the reach just stops there, and comes back right away */
+function swipe(t,px,py){let dx=px/220,dy=py/220;dx=clamp(dx,-.45,.45);dy=clamp(dy,-.7,.7);t.x+=px-dx*220;t.y+=py-dy*220;t.dx=dx;t.dy=dy;
+  /* the way you first drag is the way you push */
+  if(!t.dir&&Math.hypot(dx,dy)>.05)t.dir=Math.abs(dy)>=Math.abs(dx)?[0,Math.sign(dy)]:[Math.sign(dx),0]}
+const letGo=id=>{for(const t of thumbs)if(t&&t.id===id)t.up=true};
+/* phone */
+can.addEventListener("pointerdown",e=>{if(e.pointerType==="mouse")return;const k=e.clientX<innerWidth/2?0:1;grab(k,e.pointerId,e.clientX,e.clientY)});
+addEventListener("pointermove",e=>{for(const t of thumbs)if(t&&t.id===e.pointerId&&!t.up)swipe(t,e.clientX-t.x,e.clientY-t.y)});
+const end=e=>{if(e.pointerType!=="mouse")letGo(e.pointerId)};addEventListener("pointerup",end);addEventListener("pointercancel",end);
+/* computer: WASD move, Q/E or arrows turn, Space jump, F/J grab */
+const HAND={0:0,2:1},KEY={KeyF:0,KeyJ:1};
+can.addEventListener("mousedown",e=>{if(matchMedia("(pointer: coarse)").matches)return;if(!document.pointerLockElement&&can.requestPointerLock){try{const q=can.requestPointerLock();if(q&&q.catch)q.catch(()=>{})}catch(x){}}
+  const k=HAND[e.button];if(k!==undefined)grab(k,"m"+k,0,0)});
+addEventListener("mouseup",e=>{const k=HAND[e.button];if(k!==undefined)letGo("m"+k)});
+addEventListener("mousemove",e=>{
+  if(!document.pointerLockElement)return;
+  /* Mouse always controls the camera, even while F/J is held. */
+  yaw-=(e.movementX||0)*.0028;
+  pitch=clamp(pitch-(e.movementY||0)*.0028,-1.4,.7);
+  /* A mouse button can still move its corresponding hand at the same time. */
+  for(const t of thumbs)if(t&&typeof t.id==="string"&&!t.up){
+    t.dx=clamp(t.dx+(e.movementX||0)/360,-.45,.45);
+    t.dy=clamp(t.dy+(e.movementY||0)/360,-.7,.7);
+  }
+});
+addEventListener("contextmenu",e=>e.preventDefault());
+addEventListener("keydown",e=>{keys[e.code]=1;if(e.repeat)return;if(e.code==="KeyR")reset();if(e.code==="Space")jump();const k=KEY[e.code];if(k!==undefined)grab(k,"k"+k,0,0)});
+addEventListener("keyup",e=>{keys[e.code]=0;const k=KEY[e.code];if(k!==undefined)letGo("k"+k)});
+const hold=(id,v)=>{const b=$(id);b.onpointerdown=()=>spin=v;b.onpointerup=b.onpointerleave=b.onpointercancel=()=>spin=0};
+hold("tl",1);hold("tr",-1);$("jump").onpointerdown=jump;$("view").onclick=()=>behind=!behind;
+function flat(dt){
+  const turning=spin+(keys.ArrowLeft||keys.KeyQ?1:0)-(keys.ArrowRight||keys.KeyE?1:0);
+  if(turning)yaw+=turning*2.6*dt;
+
+  /* Desktop locomotion is ordinary grounded movement, not arm-driven movement. */
+  const forward=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
+  const strafe=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+  const n=Math.hypot(forward,strafe)||1;
+  const wish=turn([strafe/n*6.5,0,-forward/n*6.5],yaw);
+  const grounded=body.p[1]<=.025;
+  const accel=(grounded?27:10)*dt;
+  if(forward||strafe){
+    body.v[0]+=clamp(wish[0]-body.v[0],-accel,accel);
+    body.v[2]+=clamp(wish[2]-body.v[2],-accel,accel);
+  }else{
+    const drag=Math.max(0,1-(grounded?5.5:.8)*dt);
+    body.v[0]*=drag;body.v[2]*=drag;
+  }
+  const speed=Math.hypot(body.v[0],body.v[2]);
+  const maxSpeed=6.5;
+  if(speed>maxSpeed){body.v[0]*=maxSpeed/speed;body.v[2]*=maxSpeed/speed}
+
+  /* A normal jump impulse; walking never depends on jumping or hand pushes. */
+  if(jumpT>0){
+    if(grounded)body.v[1]=5.2;
+    jumpT=0;
+  }
+
+  /* Desktop hands only become physical/grabbing hands while F or J (or mouse
+     button) is held. Merely resting inside a wall never creates an anchor. */
+  const rel=[0,1].map(k=>{
+    const side=k?1:-1,t=thumbs[k],p=pose[k];
+    if(!t||t.up){
+      p[0]=side*.25;p[1]=-.66;p[2]=-.55;
+      return null;
+    }
+    const goal=[side*.25+t.dx*1.12,-.66-t.dy*1.15,-.48];
+    const ex=goal[0]-p[0],ey=goal[1]-p[1],ez=goal[2]-p[2];
+    const far=Math.hypot(ex,ey,ez),m=far>REACH*dt?REACH*dt/far:1;
+    p[0]+=ex*m;p[1]+=ey*m;p[2]+=ez*m;
+    return turn(p,yaw);
+  });
+
+  if(step(body,head,rel,dt)){reset();return}
+  const p=body.p,eye=turn(behind?[0,.55,1.25]:[0,0,0],yaw);
+  rig.position.set(0,0,0);rig.rotation.set(0,0,0);
+  cam.position.set(p[0]+eye[0],p[1]+head[1]+eye[1],p[2]+eye[2]);
+  cam.rotation.set(behind?pitch-.1:pitch-.25,yaw,0,"YXZ");
+  balls.forEach((b,k)=>{
+    b.visible=true;
+    if(rel[k]) b.position.set(...body.hands[k].at);
+    else {
+      const side=k?1:-1;
+      const rest=turn([side*.25,-.66,-.55],yaw);
+      b.position.set(p[0]+rest[0],p[1]+head[1]+rest[1],p[2]+rest[2]);
+    }
+  });
+  me.visible=behind;me.position.set(p[0],p[1]+head[1],p[2]);
+  $("speed").textContent="Speed "+Math.hypot(body.v[0],body.v[2]).toFixed(1)+"  Height "+p[1].toFixed(1);
+}
+/* headset */
+function vr(frame,dt){
+  const space=R3.xr.getReferenceSpace(),pose=frame.getViewerPose(space);if(!pose)return;
+  me.visible=false;const H=pose.transform.position,head=[H.x,H.y,H.z];if(lift===null)lift=1-H.y;      /* works sitting or standing */
+  const rel=[null,null];let stick=0,button=false;
+  for(const s of frame.session.inputSources){const q=s.gripSpace&&frame.getPose(s.gripSpace,space),k=s.handedness==="right"?1:0;
+    if(q){const o=q.transform.position;rel[k]=turn([o.x-head[0],o.y-head[1],o.z-head[2]],yaw)}
+    const gp=s.gamepad;if(gp){const a=gp.axes.length>2?gp.axes[2]:gp.axes[0]||0;if(Math.abs(a)>Math.abs(stick))stick=a;button=button||!!(gp.buttons[4]&&gp.buttons[4].pressed)}}
+  /* stick left or right: turn */
+  if(Math.abs(stick)>.7&&!snapped){const a=turn(head,yaw);yaw-=Math.sign(stick)*Math.PI/4;const n=turn(head,yaw);body.p[0]+=a[0]-n[0];body.p[2]+=a[2]-n[2];body.hands.forEach(h=>h.a=null);body.v=turn(body.v,-Math.sign(stick)*Math.PI/4);snapped=true}
+  if(Math.abs(stick)<.3)snapped=false;
+  if(button&&!pressed)reset();pressed=button;if(lift===null)lift=1-H.y;
+  const w=turn(head,yaw),from=[w[0],head[1]+lift,w[2]];
+  if(step(body,from,rel,dt)){reset();return}
+  rig.position.set(body.p[0],body.p[1]+lift,body.p[2]);rig.rotation.y=yaw;
+  balls.forEach((b,k)=>{b.visible=!!rel[k];if(rel[k])b.position.set(...body.hands[k].at)})}
+R3.setAnimationLoop((t,frame)=>{const dt=Math.min(.033,(t-last)/1000||.016);last=t;if(frame)vr(frame,dt);else flat(dt);R3.render(scene,cam)});
+addEventListener("resize",()=>{if(R3.xr.isPresenting)return;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R3.setSize(innerWidth,innerHeight)});
+$("info").textContent=matchMedia("(pointer: coarse)").matches?"Drag either thumb to push. Grab the colored walls, bars, tower and overhang to climb. Try the balance beam and launch pad.":"Hold left/right click (or F / J) to push. Grab the colored walls, bars, tower and overhang to climb. A/D turn, Space jump. R resets.";
+function screenUI(on){for(const i of["name","tl","tr","view","jump","info","speed"])$(i).style.display=on?"":"none"}
+if(navigator.xr)navigator.xr.isSessionSupported("immersive-vr").then(ok=>{$("vr").hidden=!ok}).catch(()=>{});
+$("vr").onclick=async()=>{try{const s=await navigator.xr.requestSession("immersive-vr",{optionalFeatures:["local-floor"]});s.addEventListener("end",()=>{reset();yaw=0;$("vr").hidden=false;screenUI(true)});reset();yaw=0;await R3.xr.setSession(s);$("vr").hidden=true;screenUI(false)}catch(e){$("info").textContent="Couldn't start VR: "+e.message}};
+}
+</script></body></html>
+
+  ]]></script>
+
+  <script><![CDATA[
+    document.getElementById("frame").srcdoc = document.getElementById("page").textContent;
+  ]]></script>
+</svg>
